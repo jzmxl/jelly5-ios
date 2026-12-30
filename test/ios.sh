@@ -9,6 +9,7 @@ SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print
 xcrun simctl boot "$SIM"; xcrun simctl bootstatus "$SIM" -b > /dev/null
 xcrun simctl install "$SIM" "$APP"
 cp "$R/test/ios.txt" "$W/script"
+[ "$(uname -m)" = x86_64 ] && export SIMCTL_CHILD_JELLY5_NO_PICTURE=1   # no graphics chip there
 SIMCTL_CHILD_JELLY5_SCRIPT="$W/script" xcrun simctl launch --console-pty "$SIM" "$ID_" > "$OUT/app.log" 2>&1 &
 END=$((SECONDS + 600))
 while [ $SECONDS -lt $END ] && [ ! -e "$W/script.done" ]; do

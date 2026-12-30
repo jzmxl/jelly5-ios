@@ -813,10 +813,7 @@ extern "C" void nuvio_player_init(int)
     o("idle", "yes");
     o("keep-open", "yes");
     o("terminal", "no");
-    o("osc", "no");
     o("osd-level", "0");
-    o("ytdl", "no");
-    o("load-scripts", "no");
     o("input-default-bindings", "no");
     o("input-vo-keyboard", "no");
     o("sub-auto", "no");

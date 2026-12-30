@@ -457,7 +457,12 @@ void port_player_active(int on, int video)
       s_screen.watching = on && video;
     });
 }
-void *port_video_layer(void) { return (__bridge void *)s_film_layer; }
+void *port_video_layer(void)
+{
+    if (getenv("JELLY5_NO_PICTURE"))   /* a test machine without a graphics chip: the simulator's driver falls over */
+        return nullptr;
+    return (__bridge void *)s_film_layer;
+}
 
 void port_now_playing(const char *title, const char *artist, const char *cover, double pos, double dur, int paused)
 {

@@ -11,14 +11,17 @@ xcrun simctl install "$SIM" "$APP"
 cp "$R/test/ios.txt" "$W/script"
 [ "$(uname -m)" = x86_64 ] && export SIMCTL_CHILD_JELLY5_NO_PICTURE=1   # no graphics chip there
 SIMCTL_CHILD_JELLY5_SCRIPT="$W/script" xcrun simctl launch --console-pty "$SIM" "$ID_" > "$OUT/app.log" 2>&1 &
-END=$((SECONDS + 600))
+END=$((SECONDS + 900))
 while [ $SECONDS -lt $END ] && [ ! -e "$W/script.done" ]; do
+  if [ -e "$W/script.away" ]; then   # to another app and back
+    xcrun simctl launch "$SIM" com.apple.Preferences > /dev/null; sleep 12; xcrun simctl launch "$SIM" "$ID_" > /dev/null; sleep 4; echo "went away and came back"; rm -f "$W/script.away"; fi
   for f in "$W"/script.[0-9]*; do [ -e "$f" ] && { sleep 0.5; xcrun simctl io "$SIM" screenshot "$OUT/${f##*script.}.png" > /dev/null 2>&1; echo "took ${f##*script.}"; rm -f "$f"; }; done
   sleep 0.2
 done
 [ -e "$W/script.done" ] && echo "script finished" || { echo "SCRIPT DID NOT FINISH"; BAD=1; }
 xcrun simctl list -j > /dev/null; xcrun simctl spawn "$SIM" launchctl list | grep -q "$ID_" || { echo "THE APP IS NOT RUNNING"; BAD=1; }
 cp "$W/server.log" "$OUT/server.log"; tail -40 "$OUT/app.log"
+grep Sessions/Playing "$W/server.log" | cut -c1-60 | sort | uniq -c
 grep -q "Sessions/Playing/Progress" "$W/server.log" || { echo "NOTHING WAS PLAYED"; BAD=1; }
 find ~/Library/Logs/DiagnosticReports -name "Jelly5*" -newer "$W/script" -exec cp {} "$OUT/" \; 2>/dev/null
 exit ${BAD:-0}

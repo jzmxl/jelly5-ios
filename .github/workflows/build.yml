@@ -25,10 +25,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: out/Jelly5.ipa }
   test:
-    strategy:
-      fail-fast: false
-      matrix: { runner: [macos-15-intel, macos-14, macos-26, macos-latest] }
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest   # an Apple chip: the Intel ones have no graphics for the film
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +41,7 @@ jobs:
         run: test/ios.sh ios/sim/Build/Products/Debug-iphonesimulator/Jelly5.app out/test
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "test-${{ matrix.runner }}", path: out/test }
+        with: { name: test, path: out/test }
   release:
     needs: [ipa]
     runs-on: ubuntu-latest

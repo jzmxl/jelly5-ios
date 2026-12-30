@@ -23,6 +23,11 @@ targets:
       - { sdk: ImageIO.framework }
       - { sdk: IOSurface.framework }
       - { sdk: MediaPlayer.framework }
+      - { sdk: OpenGLES.framework }
+      - { sdk: Security.framework }
+      - { sdk: SystemConfiguration.framework }
+      - { sdk: CoreGraphics.framework }
+      - { sdk: CoreImage.framework }
       - { sdk: Metal.framework }
       - { sdk: QuartzCore.framework }
       - { sdk: UIKit.framework }

@@ -16,6 +16,7 @@ while [ $SECONDS -lt $END ] && [ ! -e "$W/script.done" ]; do
   if [ -e "$W/script.away" ]; then   # to another app and back
     xcrun simctl launch "$SIM" com.apple.Preferences > /dev/null; sleep 12; xcrun simctl launch "$SIM" "$ID_" > /dev/null; sleep 4; echo "went away and came back"; rm -f "$W/script.away"; fi
   for f in "$W"/script.[0-9]*; do [ -e "$f" ] && { sleep 0.5; xcrun simctl io "$SIM" screenshot "$OUT/${f##*script.}.png" > /dev/null 2>&1; echo "took ${f##*script.}"; rm -f "$f"; }; done
+  if [ $((++n % 50)) = 0 ] && ls ~/Library/Logs/DiagnosticReports/Jelly5* > /dev/null 2>&1; then echo 'it crashed'; sleep 5; break; fi
   sleep 0.2
 done
 [ -e "$W/script.done" ] && echo "script finished" || { echo "SCRIPT DID NOT FINISH"; BAD=1; }

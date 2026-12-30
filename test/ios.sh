@@ -11,7 +11,7 @@ xcrun simctl install "$SIM" "$APP"
 cp "$R/test/ios.txt" "$W/script"
 [ "$(uname -m)" = x86_64 ] && export SIMCTL_CHILD_JELLY5_NO_PICTURE=1   # no graphics chip there
 SIMCTL_CHILD_JELLY5_SCRIPT="$W/script" xcrun simctl launch --console-pty "$SIM" "$ID_" > "$OUT/app.log" 2>&1 &
-END=$((SECONDS + 900))
+END=$((SECONDS + 900)); n=0
 while [ $SECONDS -lt $END ] && [ ! -e "$W/script.done" ]; do
   if [ -e "$W/script.away" ]; then   # to another app and back
     xcrun simctl launch "$SIM" com.apple.Preferences > /dev/null; sleep 12; xcrun simctl launch "$SIM" "$ID_" > /dev/null; sleep 4; echo "went away and came back"; rm -f "$W/script.away"; fi

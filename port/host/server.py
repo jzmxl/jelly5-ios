@@ -112,7 +112,11 @@ def make_media():
     stamp = lambda s: f'{s//3600:02}:{s//60%60:02}:{s%60:02},000'
     open(srt, 'w').write(''.join(f'{i+1}\n{stamp(i*4)} --> {stamp(i*4+3)}\nThis is line {i+1} of the test film.\n\n' for i in range(45)))
     meta = TMP + '/m'; open(meta, 'w').write(';FFMETADATA1\n' + ''.join(f'[CHAPTER]\nTIMEBASE=1/1\nSTART={i*30}\nEND={i*30+30}\ntitle=Part {i+1}\n' for i in range(6)))
-    q = ['ffmpeg', '-v', 'error', '-y']
+    import shutil
+    tool = shutil.which('ffmpeg')
+    if not tool:
+        import imageio_ffmpeg; tool = imageio_ffmpeg.get_ffmpeg_exe()
+    q = [tool, '-v', 'error', '-y']
     subprocess.run(q + ['-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=180', '-f', 'lavfi', '-i', 'sine=f=330:d=180', '-f', 'lavfi', '-i', 'sine=f=440:d=180', '-i', srt, '-i', meta,
         '-map', '0', '-map', '1', '-map', '2', '-map', '3', '-map_metadata', '4', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-g', '48', '-c:a', 'aac', '-b:a', '64k', '-c:s', 'srt',
         '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=nor', '-metadata:s:s:0', 'language=eng', film], check=True)

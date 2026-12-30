@@ -20,6 +20,7 @@ jobs:
       - name: Package ipa
         run: |
           mkdir -p out/Payload && cp -R ios/build/Build/Products/Release-iphoneos/Jelly5.app out/Payload/
+          rm -rf out/Payload/Jelly5.app/Frameworks   # empty stand-ins for libraries that are inside the app already, marked for an iOS that does not exist
           cd out && zip -qry Jelly5.ipa Payload && unzip -tq Jelly5.ipa && ls -lh Jelly5.ipa && ls -lh Payload/Jelly5.app && rm -r Payload
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: out/Jelly5.ipa }
@@ -32,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: curl -sSfL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp/x && echo /tmp/x/xcodegen/bin >> "$GITHUB_PATH"
-      - run: (which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg) && python3 -m pip install --break-system-packages -q pillow
+      - run: python3 -m pip install --break-system-packages -q pillow imageio-ffmpeg
       - run: cd ios && xcodegen generate
       - name: Build for the simulator
         run: |

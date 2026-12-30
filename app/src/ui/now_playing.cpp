@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/now_playing.h"
+#include "platform.h"
 
 #include "app/i18n.h"
 #include "app/remote.h"
@@ -111,7 +112,7 @@ void NowPlaying::draw(double now, float dt)
 {
     m_enter.step(dt, 9.f);
     if (!refresh() || !m_req) {
-        gfx::fill({0, 0, gfx::W, gfx::H}, kBg);
+        gfx::fill(gfx::canvas(), kBg);
         return;
     }
     m_st.now = now;
@@ -138,10 +139,10 @@ void NowPlaying::draw(double now, float dt)
         if (rep)
             mode += std::string(mode.empty() ? "" : "  \xC2\xB7  ") + (rep == 2 ? T("Gjenta én") : T("Gjenta alle"));
         /* △ the queue, □ stop (the music ends, and with it the mini player). */
-        const float hw = draw_pad_hints(gfx::W - kPad, 90, {{PadButton::Square, T("Stopp")}, {PadButton::Triangle, T("Kø")}}, 2,
+        const float hw = draw_pad_hints(gfx::W - kPad, gfx::tall() ? top_y() + 34 : 90, {{PadButton::Square, T("Stopp")}, {PadButton::Triangle, T("Kø")}}, 2,
                                         26, 1.f - m_qa.value);
         const float hx = gfx::W - kPad - hw;
-        if (!mode.empty())
+        if (!mode.empty() && !gfx::tall())
             gfx::text(hx - 24, 99, mode, {gfx::SemiBold, 22}, alpha(kText2, 1.f - m_qa.value), 2);
     }
     draw_queue(dt);
@@ -195,9 +196,18 @@ void NowPlaying::draw_queue(float dt)
     jelly5_music_state(&up, &idx, &cur, &sh, &rep);
     m_qrow = std::min(m_qrow, (int)up.size());
     gfx::fill({0, 0, gfx::W, gfx::H}, alpha(0x66000000u, a));
-    const float w = 720, x0 = gfx::W - 80 - w + (1.f - a) * 60;
-    const gfx::Rect r{x0, 100, w, gfx::H - 200};
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float w = tall ? gfx::W - 32 : 720, x0 = tall ? 16 : gfx::W - 80 - w + (1.f - a) * 60;
+    const float rt = tall ? gfx::H * 0.28f + (1.f - a) * 60 : 100;
+    const gfx::Rect r{x0, rt, w, tall ? gfx::H - rt - std::max(16.f, gfx::safe_bottom() * 0.6f) : gfx::H - 200};
     glass_panel(r, 28, a);
+    touch::cover_all();
+    if (m_queue) {
+        touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CIRCLE, 0);
+        touch::zone(r, nullptr, 0, 0);
+        if (fingers)
+            icon_button(Icon::Close, r.x + r.w - 54, r.y + 56, 60, NUVIO_BTN_CIRCLE, a);
+    }
     gfx::text(r.x + 44, r.y + 70, T("Kø"), {gfx::Bold, 36}, alpha(kText, a));
     /* The toggles. */
     const std::string shuffle = T("Tilfeldig");
@@ -211,10 +221,22 @@ void NowPlaying::draw_queue(float dt)
     const float lt = ty + 90, row_h = 72, view_h = r.y + r.h - 40 - lt;
     const int vis = std::max(1, (int)(view_h / row_h));
     const float max_scroll = std::max(0.f, up.size() * row_h - view_h);   /* the last row at the bottom, no further */
-    m_qscroll.to(std::min(max_scroll, std::max(0.f, (float)(m_qrow - 1 - vis / 2) * row_h)));
-    m_qscroll.step(dt, 12.f);
+    if (fingers) {
+        m_qfinger.step({r.x, lt, w, view_h}, touch::Axis::Y, max_scroll, dt);
+        m_qscroll.snap(m_qfinger.pos);
+    } else {
+        m_qscroll.to(std::min(max_scroll, std::max(0.f, (float)(m_qrow - 1 - vis / 2) * row_h)));
+        m_qscroll.step(dt, 12.f);
+        m_qfinger.snap(m_qscroll.value);
+    }
+    if (m_queue) {
+        touch::zone(t0, [this] { m_qrow = 0, m_qcol = 0; }, NUVIO_BTN_CROSS, 0);
+        touch::zone(t1, [this] { m_qrow = 0, m_qcol = 1; }, NUVIO_BTN_CROSS, 0);
+    }
     bool moving = false;
-    if (m_queue && m_qrow == 0)
+    if (fingers)
+        m_qdrop.hide();
+    else if (m_queue && m_qrow == 0)
         m_qdrop.to(m_qcol == 0 ? t0 : t1, m_qcol, r.x, r.y);
     else if (m_queue)
         m_qdrop.to({r.x + 24, lt + (m_qrow - 1) * row_h - m_qscroll.value, w - 48, row_h - 6}, 100 + m_qrow, r.x,
@@ -233,7 +255,9 @@ void NowPlaying::draw_queue(float dt)
         const float y = lt + i * row_h - m_qscroll.value;
         if (y > r.y + r.h || y + row_h < lt)
             continue;
-        const bool focus = m_queue && m_qrow == i + 1;
+        const bool focus = m_queue && m_qrow == i + 1 && !fingers;
+        if (m_queue)
+            touch::zone({r.x + 20, y, w - 40, row_h}, [this, i] { m_qrow = i + 1; }, NUVIO_BTN_CROSS, 0);
         marquee_text(r.x + 64, y + 32, up[i].name, {focus ? gfx::Bold : gfx::SemiBold, 24, w - 140},
                      alpha(focus ? kText : kText2, a), focus);
         marquee_text(r.x + 64, y + 58, up[i].album_artist.empty() ? up[i].album : up[i].album_artist,
@@ -268,26 +292,37 @@ void draw_mini_player(double now, float a)
     else if (!s_mini_seen)
         return;
     (void)now;
-    const float w = 560, h = 112;
-    const gfx::Rect r{gfx::W - kPad - w, gfx::H - 56 - h, w, h};
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float w = tall ? gfx::W - 56 : 560, h = tall ? 92 : 112;   /* upright: resting on the tab bar */
+    const gfx::Rect r{tall ? 28 : gfx::W - kPad - w, tall ? bar_top() - h - 12 : gfx::H - 56 - h, w, h};
     gfx::push_opacity(a);
     glass_panel(r, 22);
     const gfx::Rect cover{r.x + 14, r.y + 14, h - 28, h - 28};
     art::draw(cover, req.cover, req.cover_blurhash, 800, 800, 12, 1.f, 0xff2a2a30u);
     const float tx = cover.x + cover.w + 20, tw = r.x + r.w - tx - 20;
     /* The touchpad opens the page: the button, then what it does; the text gives way to it. */
-    const float hint_w = pad_hint_width(PadButton::Touchpad, T("Åpne"), 30);
-    gfx::text(tx, r.y + 44, req.title, {gfx::SemiBold, 24, std::min(tw - 130, tw - hint_w - 16)}, kText);
-    gfx::text(tx, r.y + 76, req.artist, {gfx::Medium, 20, std::min(tw - 130, tw - hint_w - 16)}, kText2);
-    draw_pad_hint(r.x + r.w - 20 - hint_w, r.y + 36, PadButton::Touchpad, T("Åpne"), 30);
+    const float hint_w = fingers ? 150 : pad_hint_width(PadButton::Touchpad, T("Åpne"), 30);
+    touch::zone(r, nullptr, NUVIO_BTN_TOUCHPAD, 0);
+    if (fingers) {
+        auto send = [](remote::Command::Kind k) { return [k] { remote::Command rc; rc.kind = k; remote::send(rc); port_redraw(); }; };
+        const float by = r.y + (h - 22) / 2;
+        draw_icon(st.paused ? Icon::Play : Icon::Pause, r.x + r.w - 118, by, 46, 1.f);
+        draw_icon(Icon::Next, r.x + r.w - 48, by, 40, jelly5_music_has_next(true) ? 1.f : 0.4f);
+        touch::zone({r.x + r.w - 154, r.y, 72, h}, send(remote::Command::PlayPause), 0, 0);
+        touch::zone({r.x + r.w - 82, r.y, 82, h}, send(remote::Command::Next), 0, 0);
+    }
+    gfx::text(tx, r.y + (tall ? 36 : 44), req.title, {gfx::SemiBold, 24, std::min(tw - 130, tw - hint_w - 16)}, kText);
+    gfx::text(tx, r.y + (tall ? 63 : 76), req.artist, {gfx::Medium, 20, std::min(tw - 130, tw - hint_w - 16)}, kText2);
+    if (!fingers)
+        draw_pad_hint(r.x + r.w - 20 - hint_w, r.y + 36, PadButton::Touchpad, T("Åpne"), 30);
     if (st.paused) {   /* paused: two bars over the cover */
         gfx::fill(cover, 0x8c000000u, 12);
         gfx::fill({cover.x + cover.w / 2 - 12, cover.y + cover.h / 2 - 14, 8, 28}, kText, 2);
         gfx::fill({cover.x + cover.w / 2 + 4, cover.y + cover.h / 2 - 14, 8, 28}, kText, 2);
     }
     const float pct = st.duration > 0 ? (float)std::min(1.0, std::max(0.0, st.position / st.duration)) : 0.f;
-    gfx::fill({tx, r.y + r.h - 22, tw, 4}, 0x38ffffffu, 2);
-    gfx::fill({tx, r.y + r.h - 22, tw * pct, 4}, 0xffffffffu, 2);
+    gfx::fill({tx, r.y + r.h - (tall ? 14 : 22), tw, 4}, 0x38ffffffu, 2);
+    gfx::fill({tx, r.y + r.h - (tall ? 14 : 22), tw * pct, 4}, 0xffffffffu, 2);
     gfx::pop_opacity();
 }
 

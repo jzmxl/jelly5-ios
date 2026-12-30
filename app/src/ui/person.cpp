@@ -17,8 +17,11 @@
 namespace ui {
 namespace {
 
-constexpr float kPosterW = 220, kPosterH = 330, kGap = 32;
-constexpr float kRowsTop = 640, kRowH = 470;
+#define kPosterW (gfx::tall() ? 204.f : 220.f)
+#define kPosterH (gfx::tall() ? 306.f : 330.f)
+#define kGap (gfx::tall() ? 20.f : 32.f)
+constexpr float kRowsTopTv = 640;
+#define kRowH (gfx::tall() ? 440.f : 470.f)
 
 /* "1971-03-12T00:00:00.0000000Z" -> "12. mars 1971" (the interface's language) */
 std::string born_label(const std::string &iso)
@@ -127,19 +130,29 @@ void Person::draw(double now, float dt)
 
     /* Page: slides just enough for the focused row - the lifted card, its
      * title and year - to sit fully on screen with a margin below. */
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float kRowsTop = tall ? top_y() + 720 : kRowsTopTv;
     float row_top = kRowsTop;
     for (int r = 0; r < m_row && r < 2; r++)
         if (!rows[r]->empty())
             row_top += kRowH;
     const float row_bottom = row_top + 30 + kPosterH * 1.1f + 110;
     m_page.to(rows[m_row]->empty() ? 0.f : std::max(0.f, row_bottom - (gfx::H - 40)));
-    if (m_page.step(dt, 10.f))
-        m_animating = true;
+    if (fingers) {
+        const float rows_h = ((rows[0]->empty() ? 0 : 1) + (rows[1]->empty() ? 0 : 1)) * kRowH;
+        if (m_finger.step(gfx::canvas(), touch::Axis::Y, kRowsTop + rows_h + 20 - gfx::H, dt))
+            m_animating = true;
+        m_page.snap(m_finger.pos);
+    } else {
+        if (m_page.step(dt, 10.f))
+            m_animating = true;
+        m_finger.snap(m_page.value);
+    }
     const float off = m_page.value;
 
     gfx::push_opacity(m_content.value);
     /* Portrait, name, birth, biography. */
-    const gfx::Rect portrait{kPad, 130 - off, 280, 420};
+    const gfx::Rect portrait{kPad, (tall ? top_y() + 90 : 130) - off, tall ? 200.f : 280.f, tall ? 300.f : 420.f};
     const std::string url = p.primary_tag.empty() ? std::string()
                                                   : m_client.image_url(p.id, "Primary", p.primary_tag, 560);
     gfx::shadow(portrait, 22, 36, 0.35f, 12);
@@ -150,8 +163,8 @@ void Person::draw(double now, float dt)
     } else {
         art::draw(portrait, url, p.primary_blurhash, 560, 840, 22);
     }
-    const float tx = kPad + 280 + 64;
-    gfx::text(tx, 230 - off, p.name, {gfx::Bold, 72, gfx::W - tx - kPad}, kText);
+    const float tx = kPad + portrait.w + (tall ? 28 : 64), py = portrait.y - (tall ? 40 : 130) + (tall ? 0 : 0);
+    gfx::text(tx, py + (tall ? 130 : 230), p.name, {gfx::Bold, tall ? 40.f : 72.f, gfx::W - tx - kPad, tall ? 2 : 1, 48}, kText);
     std::string meta;
     const std::string born = born_label(p.premiere_date);
     if (!born.empty())
@@ -161,9 +174,9 @@ void Person::draw(double now, float dt)
     const size_t total = m_view.movies.size() + m_view.series.size();
     if (m_view.loaded)
         meta += (meta.empty() ? "" : "  \xC2\xB7  ") + TN((int)total, "%d tittel her", "%d titler her");
-    gfx::text(tx, 290 - off, meta, {gfx::Medium, 26, gfx::W - tx - kPad}, kText2);
-    gfx::text(tx, 350 - off, p.overview.empty() ? (m_view.loaded ? T("Ingen biografi.") : "") : p.overview,
-              {gfx::Regular, 25, gfx::W - tx - kPad, 6, 36}, kText2);
+    gfx::text(tx, py + (tall ? 236 : 290), meta, {gfx::Medium, tall ? 22.f : 26.f, gfx::W - tx - kPad, tall ? 3 : 1, 32}, kText2);
+    gfx::text(tall ? kPad : tx, tall ? portrait.y + 350 : 350 - off, p.overview.empty() ? (m_view.loaded ? T("Ingen biografi.") : "") : p.overview,
+              {gfx::Regular, tall ? 23.f : 25.f, gfx::W - (tall ? kPad : tx) - kPad, 6, 36}, kText2);
 
     /* Rows of posters. */
     float y = kRowsTop - off;
@@ -171,20 +184,29 @@ void Person::draw(double now, float dt)
         const std::vector<jf::Item> &items = *rows[r];
         if (items.empty())
             continue;
-        gfx::text(kPad, y, titles[r], {gfx::Bold, 30}, 0xebffffffu);
+        gfx::text(kPad, y, T(titles[r]), {gfx::Bold, 30}, 0xebffffffu);
         const int col = std::min(m_cols[r], (int)items.size() - 1);
         const float max_scroll = std::max(0.f, items.size() * (kPosterW + kGap) - kGap - (gfx::W - 2 * kPad));
         m_scroll[r].to(std::min(max_scroll, std::max(0.f, (col - 1) * (kPosterW + kGap))));
-        if (m_scroll[r].step(dt, 12.f))
-            m_animating = true;
+        if (fingers) {
+            if (m_along[r].step({-gfx::margin_x(), y - 30, gfx::W + 2 * gfx::margin_x(), kRowH}, touch::Axis::X,
+                                items.size() * (kPosterW + kGap) - kGap + 2 * kPad - gfx::W, dt))
+                m_animating = true;
+            m_scroll[r].snap(m_along[r].pos);
+        } else {
+            if (m_scroll[r].step(dt, 12.f))
+                m_animating = true;
+            m_along[r].snap(m_scroll[r].value);
+        }
         for (int pass = 0; pass < 2; pass++)
             for (size_t i = 0; i < items.size(); i++) {
-                const bool f = r == m_row && (int)i == col;
+                const bool f = r == m_row && (int)i == col && !fingers;
                 if ((pass == 0) == f)
                     continue;
                 const float x = kPad + i * (kPosterW + kGap) - m_scroll[r].value;
                 if (x > gfx::W + gfx::margin_x() || x + kPosterW < -40 - gfx::margin_x())
                     continue;
+                touch::zone({x, y + 30, kPosterW, kPosterH + 60}, [this, r, i] { m_row = r, m_cols[r] = (int)i; }, NUVIO_BTN_CROSS, 0);
                 const float lift = m_lifts.step(items[i].id + std::to_string(r), f, dt, &m_animating);
                 draw_poster(m_client, items[i], {x, y + 30, kPosterW, kPosterH}, lift, 1.f);
                 if (lift > 0.01f && items[i].year)

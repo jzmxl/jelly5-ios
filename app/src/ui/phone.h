@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace ui {
 /* The page's side margin: the TV's 120, or a phone's upright. */
@@ -22,6 +23,8 @@ void draw_icon(Icon i, float cx, float cy, float size, float opacity);
 
 /* A round glass button with an icon; pressing it gives `button`. */
 void icon_button(Icon i, float cx, float cy, float d, uint32_t button, float opacity = 1.f, std::function<void()> focus = nullptr);
+/* Buttons with words, side by side; align as draw_pad_hints. */
+void touch_buttons(float x, float cy, const std::vector<std::pair<std::string, uint32_t>> &buttons, int align);
 /* The way back from a page opened over another, shown to fingers only. */
 void back_button(float opacity = 1.f);
 }

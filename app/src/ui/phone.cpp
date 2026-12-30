@@ -80,6 +80,23 @@ void icon_button(Icon i, float cx, float cy, float d, uint32_t button, float a, 
         touch::zone({r.x - 10, r.y - 10, d + 20, d + 20}, std::move(focus), button, 0);
 }
 
+void touch_buttons(float x, float cy, const std::vector<std::pair<std::string, uint32_t>> &buttons, int align)
+{
+    const gfx::TextStyle ts{gfx::SemiBold, 24};
+    float all = -16;
+    for (const auto &b : buttons)
+        all += gfx::text_width(b.first, ts) + 60 + 16;
+    float bx = align == 1 ? x - all / 2 : align == 2 ? x - all : x;
+    for (const auto &b : buttons) {
+        const float w = gfx::text_width(b.first, ts) + 60;
+        const gfx::Rect r{bx, cy - 33, w, 66};
+        draw_glass_placeholder(r, 33, 1.f);
+        gfx::text(bx + w / 2, cy + 9, b.first, ts, kText, 1);
+        touch::zone(r, nullptr, b.second, 0);
+        bx += w + 16;
+    }
+}
+
 void back_button(float a)
 {
     if (!touch::on())

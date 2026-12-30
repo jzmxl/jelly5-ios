@@ -163,6 +163,19 @@ private:
     double m_now = 0, m_last = 0, m_load_since = 0;
     bool m_dirty = true;
 
+    /* Fingers. */
+    std::vector<OsdCommand> m_touch_cmds;       /* what they asked for, taken by the next tick */
+    char m_bar_key = 0;
+    double m_last_pos = 0, m_last_dur = 0, m_tap_at = -1;
+    int m_tap_side = 0;
+    bool m_lyrics_up = false;
+    touch::Scroller m_list_finger, m_season_finger, m_col_finger[3];
+    gfx::Rect panel() const;
+    void close_zone(const gfx::Rect &r, float a);
+    void music_slide(const NuvioStatus &st, float x, float y, float w);
+    void music_zones(float mid, float y, float gap);
+    void draw_music_tall(const NuvioStatus &st);
+
     bool m_controls = false, m_shown_once = false;
     double m_hide_at = 0;
     double m_input_at = -1e9;   /* the viewer's last press */

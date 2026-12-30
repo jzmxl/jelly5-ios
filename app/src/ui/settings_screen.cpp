@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/settings_screen.h"
+#include <cmath>
 #include "jelly5_vr.h"
 #include "evo_audio_out.h"
 
@@ -157,6 +158,8 @@ void SettingsScreen::activate()
 bool SettingsScreen::shown(int r) const
 {
     const jf::Features f = m_client.features();
+    if (r == Upscale || r == Bitstream || r == Refresh || r == Updates)   /* the PS5's and its TV's */
+        return false;
     if (r == Together)
         return f.syncplay;
     if (r >= VrAuto && r <= VrSoftness)   /* only with a PS VR2 */
@@ -528,14 +531,16 @@ void SettingsScreen::draw(double, float dt)
     if (seerr_state == seerr_service::State::Connecting || seerr_service::snapshot().testing)
         m_animating = true;   /* the values change on their own */
     if (!shown(m_row))
-        m_row = SeerrOn;      /* turned off under the focus */
+        m_row = m_row < SeerrOn ? (int)Quality : (int)SeerrOn;      /* turned off under the focus */
     gfx::fill(gfx::canvas(), kBg);
     gfx::fill_vgradient({0, 0, gfx::W, 500}, 0x33302048u, 0x00000000u);
     gfx::vr_world();   /* PS VR2: the page floats */
 
-    const float row_h = 84, head_h = 70, left = 360, width = gfx::W - 2 * left;
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float row_h = tall ? 96 : 84, head_h = 70, left = tall ? 32 : 360, width = gfx::W - 2 * left;
     /* Layout: each section's header, then its rows. */
-    float y = 260;
+    const float title_y = tall ? top_y() + 74 : 200;
+    float y = title_y + (tall ? 20 : 60);
     float ys[RowCount];
     int last_section = -1;
     for (int r = 0; r < RowCount; r++) {
@@ -555,8 +560,6 @@ void SettingsScreen::draw(double, float dt)
      * last row scrolls far enough to show them all. */
     std::vector<const char *> notes = {
         T("Lyd, undertekster og autoavspilling lagres på kontoen din på serveren og gjelder i alle appene du bruker med den."),
-        T("Oppskalering gjør video med lavere oppløsning enn TV-en skarpere (ikke HDR). AI er laget for animasjon."),
-        T("Språk følger PS5-en, eller velg her."),
         T("Jelly5 er fri programvare (GPL-3.0) og bygger på EVO Player og Nuvio PS5.")};
     if (seerr_service::config().enabled && seerr_service::config().tmdb_images)
         notes.push_back(T("Bilder rett fra TMDB: PS5-en henter Seerr-bildene fra TMDB, som da ser IP-adressen din."));
@@ -565,7 +568,7 @@ void SettingsScreen::draw(double, float dt)
     if (seerr_service::config().enabled && !m_client.features().quick_connect &&   /* Emby: why a password */
         effective_auth(seerr_service::config().auth, m_client) == seerr_service::Auth::JellyfinPassword)
         notes.push_back(T("Emby har ikke Quick Connect: Seerr logger inn med Emby-passordet ditt og husker innloggingen i 30 dager."));
-    auto lines_of = [&](const char *t) { return gfx::text_width(t, {gfx::Regular, 20}) > width ? 2 : 1; };
+    auto lines_of = [&](const char *t) { return std::max(1, (int)std::ceil(gfx::text_width(t, {gfx::Regular, 20}) * 1.06f / width)); };
     float notes_end = y + 40;
     for (const char *t : notes)
         notes_end += 32 + (lines_of(t) - 1) * 28;
@@ -576,12 +579,19 @@ void SettingsScreen::draw(double, float dt)
     float target = std::max(0.f, ys[m_row] - 700);
     if (last_row == m_row)
         target = std::max(target, notes_end - (gfx::H - 40));
-    m_scroll.to(target);
-    if (m_scroll.step(dt, 11.f))
-        m_animating = true;
+    if (fingers) {
+        if (m_finger.step(gfx::canvas(), touch::Axis::Y, notes_end - (tall ? bar_top() - 20 : gfx::H - 40), dt))
+            m_animating = true;
+        m_scroll.snap(m_finger.pos);
+    } else {
+        m_scroll.to(target);
+        if (m_scroll.step(dt, 11.f))
+            m_animating = true;
+        m_finger.snap(m_scroll.value);
+    }
     const float off = m_scroll.value;
 
-    gfx::text(left, 200 - off, T("Innstillinger"), {gfx::Bold, 64}, kText);
+    gfx::text(left, title_y - off, T("Innstillinger"), {gfx::Bold, tall ? 48.f : 64.f}, kText);
     /* Each section is one glass card (a grouped list); the focus is the drop. */
     for (int r0 = 0; r0 < RowCount;) {
         if (!shown(r0)) {
@@ -598,7 +608,7 @@ void SettingsScreen::draw(double, float dt)
             glass_panel(card, 24, 1.f, false);
         r0 = r1 + 1;
     }
-    if (m_focused)
+    if (m_focused && !fingers)
         m_drop.to({left, ys[m_row] - off, width, row_h}, m_row, 0, -off);
     else
         m_drop.hide();
@@ -613,14 +623,31 @@ void SettingsScreen::draw(double, float dt)
             if (sec != 4)
                 gfx::text(left + 8, ys[r] - 22 - off, sec == 2 ? kHeaders[sec] : T(kHeaders[sec]), {gfx::Bold, 22}, kText3);
         }
-        const bool focus = r == m_row;
+        const bool focus = r == m_row && !fingers;
         const gfx::Rect rr{left, ys[r] - off, width, row_h};
+        if (rr.y > gfx::H || rr.y + rr.h < 0)
+            continue;
+        if (r != About && r != ServerInfo)   /* a tap: the next value, or what it does; held: the value before */
+            touch::zone(rr, [this, r] { m_row = r; }, NUVIO_BTN_CROSS, adjustable(r) ? NUVIO_BTN_LEFT : 0);
         const uint32_t fg = kText, fg2 = focus ? kText : kText2;
         const float cy = rr.y + rr.h / 2 + 9;
-        const float lw = gfx::text(rr.x + 32, cy, label_of(r), {focus ? gfx::Bold : gfx::SemiBold, 26},
-                                   r == SignOut ? 0xffff7a7au : fg);
         const std::string v = value((Row)r);
         const bool adj = adjustable(r);
+        if (tall) {   /* the value under its name, where the two do not fit beside each other */
+            const gfx::TextStyle ls{gfx::SemiBold, 25, width - 60}, vs{gfx::Medium, 22, width - 60};
+            const uint32_t lc = r == SignOut ? 0xffff7a7au : kText;
+            const bool beside = gfx::text_width(label_of(r), ls) + gfx::text_width(v, vs) < width - 100;
+            if (beside || v.empty()) {
+                gfx::text(rr.x + 24, cy, label_of(r), ls, lc);
+                gfx::text(rr.x + rr.w - 24, cy, v, vs, kText2, 2);
+            } else {
+                gfx::text(rr.x + 24, rr.y + 41, label_of(r), ls, lc);
+                gfx::text(rr.x + 24, rr.y + 73, v, vs, kText2);
+            }
+            continue;
+        }
+        const float lw = gfx::text(rr.x + 32, cy, label_of(r), {focus ? gfx::Bold : gfx::SemiBold, 26},
+                                   r == SignOut ? 0xffff7a7au : fg);
         const float vx = rr.x + rr.w - 32 - (adj && focus ? 30 : 0);
         /* The value has what the label leaves (an error from Seerr can be long). */
         const float vmax = std::max(300.f, vx - (rr.x + 32 + lw + 48));

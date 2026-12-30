@@ -44,6 +44,7 @@ private:
     Content m_view;
     int m_row = 0;                     /* 0 movies, 1 series (whichever exist) */
     int m_cols[2] = {0, 0};
+    touch::Scroller m_finger, m_along[2];
     Anim m_scroll[2], m_page, m_enter, m_content;
     Lifts m_lifts;
     Ambient m_ambient;

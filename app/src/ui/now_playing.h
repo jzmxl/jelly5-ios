@@ -41,6 +41,7 @@ private:
     int m_qrow = 0, m_qcol = 0;         /* row 0: the toggles (column 0 shuffle, 1 repeat); then tracks */
     Anim m_qa, m_qscroll;
     Drop m_qdrop;
+    touch::Scroller m_qfinger;
 
     std::unique_ptr<NuvioRequest> m_req;   /* stable while m_ui points at it */
     NuvioStatus m_st;

@@ -19,6 +19,8 @@ enum Pan { None, Dragging, Released };
 /* The last thing the viewer used was a finger (not a controller): no focus is shown. */
 bool on();
 void set_on(bool v);
+/* Where the finger last came down (logical px). */
+float down_x();
 /* A finger is down, or a drag has not been taken yet: keep drawing. */
 bool busy();
 

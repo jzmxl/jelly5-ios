@@ -52,6 +52,7 @@ private:
     int m_button = 0;
     int m_track = 0;
     Anim m_scroll, m_enter, m_content;
+    touch::Scroller m_finger;
     Lifts m_lifts;
     Drop m_btn_drop, m_track_drop;      /* the focus on the buttons and the tracks */
     bool m_animating = false;

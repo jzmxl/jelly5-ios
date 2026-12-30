@@ -5,6 +5,7 @@
  * The Netflix TV layout in the app's look; colours from concept/style.css.
  */
 #include "ui/player_ui.h"
+#include "platform.h"
 #include "evo_audio_out.h"
 
 #include "app/remote.h"
@@ -34,7 +35,7 @@ namespace {
 
 #define W gfx::W
 #define H gfx::H
-#define kBarY (H - 205)
+#define kBarY (gfx::tall() ? H - std::max(30.f, gfx::safe_bottom()) - 200 : H - 205)
 constexpr uint32_t kAccent = 0xff00a4dcu;
 
 std::string fmt_time(double s)
@@ -147,7 +148,7 @@ void PlayerUi::toast(const std::string &text, double now)
     m_dirty = true;
 }
 
-float PlayerUi::subtitle_lift() const { return a_controls.value * 210.f; }
+float PlayerUi::subtitle_lift() const { return gfx::tall() ? 0.f : a_controls.value * 210.f; }   /* (upright the picture is above them) */
 
 segments::Action PlayerUi::action_of(int type) const
 {
@@ -471,6 +472,11 @@ void PlayerUi::tick(const NuvioStatus &st, std::vector<OsdCommand> &out, bool po
         m_ask_paused_at = st.now;
     }
     const size_t mine = out.size();   /* from here on this PS5's own, the group's in a group */
+    for (const OsdCommand &c : m_touch_cmds)
+        out.push_back(c);
+    if (!m_touch_cmds.empty())
+        m_still.press();
+    m_touch_cmds.clear();
     int track = -1;
     switch (jelly5_subs::download_state(&track)) {
     case jelly5_subs::Done:
@@ -1060,8 +1066,23 @@ static void glass(const gfx::Rect &r, float a)
 
 void PlayerUi::draw_bar(const NuvioStatus &st, float a)
 {
-    const float x0 = kPad, x1 = W - kPad - 150, w = x1 - x0;
+    const bool tall = gfx::tall();
+    const float x0 = kPad, x1 = tall ? W - kPad : W - kPad - 150, w = x1 - x0;
     const double d = st.duration > 0 ? st.duration : 1;
+    {   /* a finger on the bar: the film goes where it lets go */
+        float fx = 0;
+        const touch::Pan p = touch::slide(&m_bar_key, {x0 - 30, kBarY - 44, w + 60, 88}, &fx);
+        if (p != touch::None && st.duration > 0) {
+            m_seek_target = std::max(0.0, std::min(st.duration - 1, (double)((fx - x0) / w) * st.duration));
+            m_seeking = p == touch::Dragging;
+            m_seek_commit_at = st.now + 3600;
+            m_hide_at = st.now + 3.5;
+            m_controls = m_dirty = true;
+            m_zone = Zone::Bar;
+            if (p == touch::Released)
+                m_touch_cmds.push_back({OsdCmd::SeekTo, m_seek_target});
+        }
+    }
     const double pos = m_seeking ? m_seek_target : st.position;
     const bool focus = m_zone == Zone::Bar || m_seeking;
     const float h = focus ? 12.f : 8.f;
@@ -1089,7 +1110,11 @@ void PlayerUi::draw_bar(const NuvioStatus &st, float a)
     const float hd = focus ? (m_seeking ? 34.f : 28.f) : 18.f;
     gfx::shadow({px - hd / 2, kBarY - hd / 2, hd, hd}, hd / 2, 10, 0.5f * a, 2);
     gfx::fill({px - hd / 2, kBarY - hd / 2, hd, hd}, alpha(0xffffffffu, a), hd / 2);
-    gfx::text(W - kPad, kBarY + 9, "\xE2\x88\x92" + fmt_time(d - pos), {gfx::SemiBold, 26}, alpha(kText, a), 2);
+    if (tall) {   /* the times under it */
+        gfx::text(x0, kBarY + 46, fmt_time(pos), {gfx::SemiBold, 22}, alpha(kText, a));
+        gfx::text(x1, kBarY + 46, "\xE2\x88\x92" + fmt_time(d - pos), {gfx::SemiBold, 22}, alpha(kText, a), 2);
+    } else
+        gfx::text(W - kPad, kBarY + 9, "\xE2\x88\x92" + fmt_time(d - pos), {gfx::SemiBold, 26}, alpha(kText, a), 2);
 
     if (m_seeking) {   /* the time under the playhead, the chapter, and the picture there */
         const std::string t = fmt_time(pos);
@@ -1159,15 +1184,24 @@ void PlayerUi::draw_chapters(const NuvioStatus &st, float a, float dt)
     const std::vector<NuvioChapter> &ch = m_req->chapters;
     const int n = (int)ch.size();
     m_chap = std::max(0, std::min(n - 1, m_chap));
-    const gfx::Rect r{160, 120, W - 320, H - 240};
+    const gfx::Rect r = panel();
     glass(r, a);
+    close_zone(r, a);
     gfx::text(r.x + 56, r.y + 86, T("Kapitler"), {gfx::Bold, 40}, alpha(kText, a));
     gfx::text(r.x + 56 + gfx::text_width(T("Kapitler"), {gfx::Bold, 40}) + 22, r.y + 86, m_req->header_title(),
-              {gfx::Medium, 26, 900}, alpha(kText3, a));
-    const float top = r.y + 140, lx = r.x + 40, lw = r.w - 80, row_h = 178, view_h = r.h - 250;   /* clear of the hints at the foot */
-    m_chap_scroll.to(std::max(0.f, std::min(std::max(0.f, n * row_h - view_h), (m_chap - 1) * row_h)));
-    if (m_chap_scroll.step(dt, 12.f))
-        m_dirty = true;
+              {gfx::Medium, 26, gfx::tall() ? 260.f : 900.f}, alpha(kText3, a));
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float top = r.y + 140, lx = r.x + (tall ? 14 : 40), lw = r.w - (tall ? 28 : 80), row_h = tall ? 150 : 178, view_h = r.h - (fingers ? 170 : 250);   /* clear of the hints at the foot */
+    if (fingers) {
+        if (m_list_finger.step({r.x, top - 10, r.w, view_h + 10}, touch::Axis::Y, n * row_h - view_h, dt))
+            m_dirty = true;
+        m_chap_scroll.snap(m_list_finger.pos);
+    } else {
+        m_chap_scroll.to(std::max(0.f, std::min(std::max(0.f, n * row_h - view_h), (m_chap - 1) * row_h)));
+        if (m_chap_scroll.step(dt, 12.f))
+            m_dirty = true;
+        m_list_finger.snap(m_chap_scroll.value);
+    }
     int now_i = 0;
     for (int i = 0; i < n; i++)
         if (ch[i].start <= st.position + 0.5)
@@ -1175,7 +1209,10 @@ void PlayerUi::draw_chapters(const NuvioStatus &st, float a, float dt)
     const gfx::Rect chap_view{lx - 20, top - 10, lw + 40, view_h + 10};
     gfx::push_scissor(chap_view);
     bool moving = false;
-    m_chap_drop.to({lx, top + m_chap * row_h - m_chap_scroll.value, lw, row_h - 14}, m_chap, r.x,
+    if (fingers)
+        m_chap_drop.hide();
+    else
+        m_chap_drop.to({lx, top + m_chap * row_h - m_chap_scroll.value, lw, row_h - 14}, m_chap, r.x,
                    r.y - m_chap_scroll.value);
     m_chap_drop.draw(dt, a, &moving, 18);
     if (moving)
@@ -1186,9 +1223,10 @@ void PlayerUi::draw_chapters(const NuvioStatus &st, float a, float dt)
         const float y = top + i * row_h - m_chap_scroll.value;
         if (y > top + view_h || y + row_h < top - 10)
             continue;
-        const bool focus = i == m_chap;
+        const bool focus = i == m_chap && !fingers;
+        touch::zone({lx, y, lw, row_h - 10}, [this, i] { m_chap = i; }, NUVIO_BTN_CROSS, 0);
         /* Its picture: Jellyfin's chapter image, else a trickplay frame, else the backdrop. */
-        const gfx::Rect th{lx + 18, y + 12, 250, 140};
+        const gfx::Rect th{lx + 18, y + 12, tall ? 200.f : 250.f, tall ? 112.f : 140.f};
         gfx::fill(th, alpha(0xff101014u, a), 10);
         if (!ch[i].image.empty())
             art::draw(th, ch[i].image, "", 480, 270, 10, a);
@@ -1197,7 +1235,7 @@ void PlayerUi::draw_chapters(const NuvioStatus &st, float a, float dt)
         const float tx = th.x + th.w + 28;
         const std::string name = ch[i].name.empty() ? T("Kapittel ") + std::to_string(i + 1)
                                                     : std::to_string(i + 1) + ". " + ch[i].name;
-        const float hx = tx + gfx::text(tx, y + 48, name, {gfx::Bold, 26, lw - 520}, alpha(focus ? kText : kText2, a));
+        const float hx = tx + gfx::text(tx, y + 48, name, {gfx::Bold, tall ? 23.f : 26.f, tall ? lw - 270 - (i == now_i ? 150 : 0) : lw - 520}, alpha(focus || fingers ? kText : kText2, a));
         if (i == now_i) {
             const float pw = gfx::text_width(T("SPILLER NÅ"), {gfx::Bold, 16}) + 32;
             gfx::fill({hx + 14, y + 24, pw, 30}, alpha(0xe600a4dcu, a), 15);
@@ -1251,7 +1289,11 @@ void PlayerUi::draw_still(const NuvioStatus &)
         y += 52;
         gfx::text(W / 2, y, ep, {gfx::Medium, 26, w - 112}, kText2, 1);
     }
-    draw_pad_hints(W / 2, r.y + r.h - 58, hints, 1, 26);
+    touch::cover_all();
+    if (touch::on())
+        touch_buttons(W / 2, r.y + r.h - 62, {{T("Fortsett å se"), NUVIO_BTN_CROSS}, {T("Stopp"), NUVIO_BTN_CIRCLE}}, 1);
+    else
+        draw_pad_hints(W / 2, r.y + r.h - 58, hints, 1, 26);
     gfx::pop_opacity();
 }
 
@@ -1267,13 +1309,41 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
         gfx::fill_vgradient({0, H - 420, W, 420}, 0x00000000u, alpha(0xe0000000u, a));
     }
 
+    const bool tall = gfx::tall(), fingers = touch::on();
+    if (fingers) {   /* what a phone's player has and a controller needs no button for */
+        const float ty = tall ? top_y() + 34 : 66;
+        icon_button(Icon::Close, tall ? 36 + 34 : 66, ty, tall ? 68 : 76, 0, a, [this] { m_touch_cmds.push_back({OsdCmd::Stop}); });
+        if (!m_live) {
+            const float gap = tall ? 190 : 260, big = tall ? 118 : 136, small = tall ? 82 : 94;
+            const float cy = H / 2;
+            auto jump = [this](double by) {
+                return [this, by] {
+                    m_touch_cmds.push_back({OsdCmd::SeekTo, std::max(0.0, std::min(m_last_dur > 0 ? m_last_dur - 1 : 1e9, m_last_pos + by))});
+                    show_controls(m_now, Zone::Bar);
+                };
+            };
+            icon_button(Icon::Back10, W / 2 - gap, cy, small, 0, a, jump(-10));
+            gfx::text(W / 2 - gap, cy + 9, "10", {gfx::Bold, 17}, alpha(kText, a), 1);
+            icon_button(Icon::Fwd10, W / 2 + gap, cy, small, 0, a, jump(10));
+            gfx::text(W / 2 + gap, cy + 9, "10", {gfx::Bold, 17}, alpha(kText, a), 1);
+            icon_button(st.paused ? Icon::Play : Icon::Pause, W / 2, cy, big, 0, a, [this] {
+                m_touch_cmds.push_back({OsdCmd::TogglePause});
+                show_controls(m_now, Zone::Bar);
+            });
+        }
+        icon_button(Icon::Fill, W - (tall ? 36 + 34 : 66), ty, tall ? 68 : 76, 0, a, [this, m = st.view_mode] {
+            m_touch_cmds.push_back({OsdCmd::SetViewMode, 0, m == 1 ? 0 : 1});   /* the whole picture, or the whole screen */
+            show_controls(m_now, Zone::Bar);
+        });
+    }
+
     /* Top: the logo and the clock. */
-    if (const gfx::Texture *logo = m_req->logo.empty() ? nullptr : art::get(m_req->logo, 800, 800)) {
+    if (const gfx::Texture *logo = tall ? nullptr : m_req->logo.empty() ? nullptr : art::get(m_req->logo, 800, 800)) {
         const float iw = (float)gfx::texture_width(logo), ih = (float)gfx::texture_height(logo);
         const float k = std::min(300.f / iw, 84.f / ih);
         gfx::image({kPad, 60 + (84 - ih * k), iw * k, ih * k}, logo, a, 0, false);
     }
-    if (m_req->prefs.show_clock)
+    if (m_req->prefs.show_clock && !tall)
         gfx::text(W - kPad, 104, clock_at(0), {gfx::SemiBold, 28}, alpha(kText2, a), 2);
     if (jelly5_vr_active() && !m_music) {   /* PS VR2: where the film's view is changed */
         /* top right, before the clock: top left is the film's logo */
@@ -1293,7 +1363,10 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
     /* Bottom: the title line, with the end time on the right. */
     const float ty = kBarY - 52;
     float x = kPad;
-    x += gfx::text(x, ty, m_req->header_title(), {gfx::Bold, 30, 900}, alpha(kText, a));
+    if (tall)
+        gfx::text(x, ty - 36, m_req->header_title(), {gfx::Bold, 32, W - 2 * kPad}, alpha(kText, a));
+    else
+        x += gfx::text(x, ty, m_req->header_title(), {gfx::Bold, 30, 900}, alpha(kText, a));
     std::string sub;
     if (m_req->season > 0 && m_req->episode > 0) {
         char b[64];
@@ -1303,9 +1376,9 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
             sub += " \xC2\xB7 " + m_req->episode_title;
     }
     if (!sub.empty())
-        gfx::text(x + 18, ty, sub, {gfx::Medium, 26, W - x - 500}, alpha(kText2, a));
+        gfx::text(tall ? x : x + 18, ty, sub, {gfx::Medium, tall ? 24.f : 26.f, tall ? W - 2 * kPad - 190 : W - x - 500}, alpha(kText2, a));
     if (st.duration > 0)
-        gfx::text(W - kPad, ty, T("Slutter kl. ") + clock_at(st.duration - st.position), {gfx::Medium, 22},
+        gfx::text(W - kPad, ty, T("Slutter kl. ") + clock_at(st.duration - st.position), {gfx::Medium, tall ? 20.f : 22.f},
                   alpha(kText3, a), 2);
 
     draw_bar(st, a);
@@ -1329,17 +1402,41 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
         }
         return "";
     };
+    if (tall) {   /* icons with their names under them, across the width */
+        const float bar_h = 96, y0 = H - std::max(30.f, gfx::safe_bottom()) - bar_h;
+        const gfx::Rect bar{28, y0, W - 56, bar_h};
+        glass_panel(bar, 34, a, false);
+        const float w1 = bar.w / bs.size();
+        for (size_t i = 0; i < bs.size(); i++) {
+            const float cx = bar.x + (i + 0.5f) * w1;
+            const Icon ic = bs[i] == Button::PlayPause   ? (st.paused ? Icon::Play : Icon::Pause)
+                            : bs[i] == Button::Episodes  ? Icon::Episodes
+                            : bs[i] == Button::Chapters  ? Icon::Film
+                            : bs[i] == Button::Speed     ? Icon::Gauge
+                            : bs[i] == Button::Tracks    ? Icon::Subtitles
+                            : bs[i] == Button::Channels  ? Icon::Live
+                            : bs[i] == Button::PrevChannel ? Icon::Prev
+                                                         : Icon::Next;
+            draw_icon(ic, cx, y0 + 36, 38, a);
+            gfx::text(cx, y0 + 76, button_label(bs[i]), {gfx::SemiBold, 16, w1 - 10}, alpha(kText2, a), 1);
+            if (a > 0.5f)
+                touch::zone({bar.x + i * w1, y0, w1, bar_h}, [this, i] { m_seeking = false, m_controls = true, m_zone = Zone::Buttons, m_button = (int)i; }, NUVIO_BTN_CROSS, 0);
+        }
+        return;
+    }
     {
         float bw_all = 12, x = kPad - 14;
         for (size_t i = 0; i < bs.size(); i++) {
             const float bw = 26 + 28 + 12 + gfx::text_width(button_label(bs[i]), {gfx::SemiBold, 23}) + 26;
+            if (a > 0.5f)
+                touch::zone({x, by - 14, bw + 8, bh + 28}, [this, i] { m_seeking = false, m_controls = true, m_zone = Zone::Buttons, m_button = (int)i; }, NUVIO_BTN_CROSS, 0);
             if (m_zone == Zone::Buttons && (int)i == m_button)
                 m_btn_drop.to({x, by, bw, bh}, (int)bs[i], 0, by);
             x += bw + 8;
             bw_all += bw + 8;
         }
         glass_panel({kPad - 20, by - 6, bw_all - 2, bh + 12}, (bh + 12) / 2, a, false);
-        if (m_zone != Zone::Buttons)
+        if (m_zone != Zone::Buttons || fingers)
             m_btn_drop.hide();
         bool moving = false;
         m_btn_drop.draw(m_dt, a, &moving);
@@ -1361,7 +1458,7 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
         }
         const gfx::TextStyle ls{gfx::SemiBold, 23};
         const float bw = 26 + 28 + 12 + gfx::text_width(label, ls) + 26;
-        const bool focus = m_zone == Zone::Buttons && (int)i == m_button;
+        const bool focus = fingers || (m_zone == Zone::Buttons && (int)i == m_button);
         const gfx::Rect r{bx, by, bw, bh};
         const uint32_t fg = alpha(focus ? kText : kText2, a);
         const float ix = r.x + 26, cy = r.y + bh / 2;
@@ -1440,10 +1537,13 @@ void PlayerUi::draw_loading(const NuvioStatus &st)
         gfx::fill(full, 0xff080b10u);
         if (const gfx::Texture *t = art::get(m_req->backdrop, 1920, 1080))
             gfx::image(full, t, 0.92f, 0, true);
-        gfx::fill_vgradient({0, 0, W, 378}, 0x4d000000u, 0x99000000u);
-        gfx::fill_vgradient({0, 378, W, 378}, 0x99000000u, 0xcc000000u);
-        gfx::fill_vgradient({0, 756, W, 324}, 0xcc000000u, 0xe6000000u);
+        gfx::fill_vgradient({0, 0, W, H * 0.35f}, 0x4d000000u, 0x99000000u);
+        const float third = H * 0.35f;
+        gfx::fill_vgradient({0, third, W, third}, 0x99000000u, 0xcc000000u);
+        gfx::fill_vgradient({0, 2 * third, W, H - 2 * third}, 0xcc000000u, 0xe6000000u);
     }
+    if (touch::on())
+        icon_button(Icon::Close, gfx::tall() ? 36 + 34 : 66, gfx::tall() ? top_y() + 34 : 66, gfx::tall() ? 68 : 76, 0, a, [this] { m_touch_cmds.push_back({OsdCmd::Stop}); });
     /* Only the picture: no logo flashing up in the moment before playback. If the
      * stream is slow to open (over 2 s), quiet dots say it is still coming. */
     const float t = (float)(st.now - m_load_since);
@@ -1480,10 +1580,10 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
         /* As every control: glass, and the glass drop when it has the focus, which
          * it has whenever ✕ presses it (the controls hidden, or on the bar). While
          * the viewer moves through the buttons, ✕ is theirs and it has none. */
-        const bool focus = k >= 0 && !m_seeking && (!m_controls || m_zone == Zone::Bar);
+        const bool focus = !touch::on() && k >= 0 && !m_seeking && (!m_controls || m_zone == Zone::Bar);
         const gfx::TextStyle st2{focus ? gfx::Bold : gfx::SemiBold, 26};
         const float w = gfx::text_width(label, {gfx::Bold, 26}) + 72;
-        const float y = H - 350 - (1.f - a_skip.value) * 20 + (m_controls ? 0 : 200);
+        const float y = H - (gfx::tall() ? 440 + gfx::safe_bottom() : 350) - (1.f - a_skip.value) * 20 + (m_controls ? 0 : 200);
         const gfx::Rect r{W - kPad - w, y, w, 72};
         gfx::push_opacity(a_skip.value);
         glass_panel(r, 14, 1.f, true);
@@ -1495,7 +1595,9 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
         m_skip_drop.draw(m_dt, 1.f, &moving, 14);
         if (moving)
             m_dirty = true;
-        gfx::text(r.x + r.w / 2, r.y + 46, label, st2, focus ? kText : kText2, 1);
+        if (k >= 0)
+            touch::zone({r.x - 14, r.y - 14, r.w + 28, r.h + 28}, [this] { m_seeking = false, m_zone = Zone::Bar; }, NUVIO_BTN_CROSS, 0);
+        gfx::text(r.x + r.w / 2, r.y + 46, label, st2, focus || touch::on() ? kText : kText2, 1);
         gfx::pop_opacity();
     }
 
@@ -1516,7 +1618,7 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
                                       : pad_hint_width(PadButton::Cross, T("Spill av"), 24) + 24 * 0.9f +
                                             pad_hint_width(PadButton::Circle, T("Se rulletekst"), 24);
         const float cw_card = std::min(std::max(560.f, 270 + line_w + 8), W - 2 * kPad);
-        const gfx::Rect r{W - kPad - cw_card, H - 440 - (1.f - a_next.value) * 20 + (m_controls ? 0 : 290), cw_card,
+        const gfx::Rect r{W - kPad - cw_card, H - (gfx::tall() ? 520 + gfx::safe_bottom() : 440) - (1.f - a_next.value) * 20 + (m_controls ? 0 : 290), cw_card,
                           156};
         /* As the skip button: the glass drop when ✕ plays it (the controls
          * hidden, or on the bar); while the viewer moves through the buttons, ✕
@@ -1524,10 +1626,12 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
          * while it fades out. */
         if (card)
             m_card_focus = !m_seeking && (!m_controls || m_zone == Zone::Bar);
-        const bool focus = m_card_focus;
+        const bool focus = m_card_focus, fingers = touch::on();
         gfx::push_opacity(a_next.value);
         glass(r, 1.f);
-        if (focus)
+        if (card)
+            touch::zone(r, [this] { m_seeking = false, m_zone = Zone::Bar; }, NUVIO_BTN_CROSS, 0);
+        if (focus && !fingers)
             m_card_drop.to(r, 0, 0, r.y);
         else
             m_card_drop.hide();
@@ -1545,7 +1649,8 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
             const double left = std::max(0.0, 10.0 - (st.now - m_card_since));
             const float cw = gfx::text(tx, r.y + 116, c, {gfx::Medium, 20}, kText2);
             gfx::push_opacity(focus ? 1.f : 0.4f);
-            draw_pad_hint(tx + cw + 18, r.y + 109, PadButton::Cross, T("Nå"), 24);
+            if (!fingers)
+                draw_pad_hint(tx + cw + 18, r.y + 109, PadButton::Cross, T("Nå"), 24);
             gfx::pop_opacity();
             gfx::fill({tx, r.y + 132, r.w - 270, 4}, 0x33ffffffu, 2);
             gfx::fill({tx, r.y + 132, (r.w - 270) * (float)(1.0 - left / 10.0), 4}, kAccent, 2);
@@ -1554,6 +1659,10 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
             draw_pad_hints(tx, r.y + 109, {{PadButton::Cross, T("Spill av")}, {PadButton::Circle, T("Se rulletekst")}}, 0,
                            24);
             gfx::pop_opacity();
+        }
+        if (fingers && card && counting) {   /* not now: the credits */
+            draw_icon(Icon::Close, r.x + r.w - 30, r.y + 30, 26, 0.8f);
+            touch::zone({r.x + r.w - 66, r.y - 10, 76, 76}, [this] { m_card_dismissed = true; port_redraw(); }, 0, 0);
         }
         gfx::pop_opacity();
     }
@@ -1564,23 +1673,49 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
 void PlayerUi::draw_tracks(const NuvioStatus &st, float a)
 {
     keep_sub_rows();
-    const gfx::Rect r{160, 120, W - 320, H - 240};
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const gfx::Rect r = panel();
     glass(r, a);
-    gfx::text(r.x + 56, r.y + 86, T("Lyd og undertekster"), {gfx::Bold, 40}, alpha(kText, a));
+    close_zone(r, a);
+    gfx::text(r.x + (tall ? 34 : 56), r.y + (tall ? 70 : 86), T("Lyd og undertekster"), {gfx::Bold, tall ? 32.f : 40.f, r.w - 130}, alpha(kText, a));
 
-    const float top = r.y + 150, row_h = 62;
+    const float top = r.y + 150, row_h = tall ? 72 : 62;
     const int visible = 8;   /* 10 ran into the hints at the foot */
-    const float cols[3] = {r.x + 56, r.x + 640, r.x + 1180};
-    const float widths[3] = {520, 480, 380};
+    /* Side by side; upright one at a time, their names to choose between. */
+    const float cols[3] = {tall ? r.x + 20 : r.x + 56, tall ? r.x + 20 : r.x + 640, tall ? r.x + 20 : r.x + 1180};
+    const float cw = r.w - 40;
+    const float widths[3] = {tall ? cw : 520, tall ? cw : 480, tall ? cw : 380};
     const std::string heads[3] = {T("Lyd"), T("Undertekster"), m_find_open ? T("S\xC3\xB8k") : T("Tilpass")};
-    for (int c = 0; c < (m_style_open || m_find_open ? 3 : 2); c++)
-        gfx::text(cols[c] + 18, top, heads[c], {gfx::SemiBold, 22}, alpha(kText3, a));
+    float hx = r.x + 34;
+    for (int c = 0; c < (m_style_open || m_find_open ? 3 : 2); c++) {
+        if (tall) {
+            const bool on = c == m_col;
+            const float hw = gfx::text_width(heads[c], {gfx::Bold, 23}) + 40;
+            const gfx::Rect tab{hx - 14, top - 42, hw, 58};
+            if (on)
+                glass_panel(tab, 29, a, false, 0.8f);
+            gfx::text(tab.x + hw / 2, top - 5, heads[c], {on ? gfx::Bold : gfx::SemiBold, 23}, alpha(on ? kText : kText2, a), 1);
+            touch::zone(tab, [this, c] { m_col = c; port_redraw(); }, 0, 0);
+            hx += hw + 8;
+        } else {
+            gfx::text(cols[c] + 18, top, heads[c], {gfx::SemiBold, 22}, alpha(kText3, a));
+        }
+    }
 
     auto column = [&](int c, int n, auto label_of) {
         int &sel_row = m_rows[c];
         sel_row = std::max(0, std::min(std::max(0, n - 1), sel_row));
-        const int first = std::max(0, std::min(sel_row - visible / 2, n - visible));
-        if (c == m_col && n > 0) {   /* the focus drop, under this column's rows */
+        if (tall && c != m_col)
+            return;
+        const float pitch = row_h + 4, view = r.y + r.h - top - 40;
+        if (fingers) {
+            if (m_col_finger[c].step({cols[c], top + 24, widths[c], view}, touch::Axis::Y, n * pitch - view, m_dt))
+                m_dirty = true;
+            gfx::push_scissor({cols[c], top + 24, widths[c], view});
+        }
+        const float slid = fingers ? m_col_finger[c].pos : 0;
+        const int first = fingers ? 0 : std::max(0, std::min(sel_row - visible / 2, n - visible));
+        if (c == m_col && n > 0 && !fingers) {   /* the focus drop, under this column's rows */
             m_tracks_drop.to({cols[c], top + 30 + (sel_row - first) * (row_h + 4), widths[c], row_h}, c * 1000 + sel_row,
                              r.x, r.y);
             bool moving = false;
@@ -1588,12 +1723,23 @@ void PlayerUi::draw_tracks(const NuvioStatus &st, float a)
             if (moving)
                 m_dirty = true;
         }
-        for (int i = first; i < n && i < first + visible; i++) {
+        for (int i = first; i < n && (fingers || i < first + visible); i++) {
             std::string label, right;
             bool selected = false, dim = false;
             label_of(i, label, right, selected, dim);
-            const float y = top + 30 + (i - first) * (row_h + 4);
-            const bool focus = c == m_col && i == sel_row;
+            const float y = top + 30 + (i - first) * (row_h + 4) - slid;
+            if (fingers && (y > r.y + r.h || y + row_h < top))
+                continue;
+            const bool focus = c == m_col && i == sel_row && !fingers;
+            if (a > 0.5f) {
+                /* A value between its arrows goes up from its right half and down from its left; the rest is chosen. */
+                const bool steps = right.find("\xE2\x80\xB9") != std::string::npos;
+                touch::zone({cols[c], y, widths[c], row_h}, [this, c, i] { m_col = c, m_rows[c] = i; }, steps ? NUVIO_BTN_RIGHT : NUVIO_BTN_CROSS, 0);
+                if (steps) {
+                    const float vw = std::max(130.f, gfx::text_width(right, {gfx::Medium, 20}) + 40);
+                    touch::zone({cols[c] + widths[c] - vw, y, vw / 2, row_h}, [this, c, i] { m_col = c, m_rows[c] = i; }, NUVIO_BTN_LEFT, 0);
+                }
+            }
             const uint32_t fg = focus || selected ? kText : dim ? kText3 : kText2;
             float lx = cols[c] + 18;
             if (selected) {   /* a check, drawn: two bars */
@@ -1604,17 +1750,19 @@ void PlayerUi::draw_tracks(const NuvioStatus &st, float a)
             /* The tags on the right keep their width; the name gives way (at most half the column). */
             const float rw = right.empty() ? 0
                                            : std::min(gfx::text_width(right, {gfx::Medium, 20}) + 20, widths[c] / 2);
-            gfx::text(lx, y + 40, label, {selected ? gfx::Bold : gfx::Medium, 25, widths[c] - 60 - rw}, alpha(fg, a));
+            gfx::text(lx, y + row_h / 2 + 9, label, {selected ? gfx::Bold : gfx::Medium, 25, widths[c] - 60 - rw}, alpha(fg, a));
             if (!right.empty())
-                gfx::text(cols[c] + widths[c] - 18, y + 39, right, {gfx::Medium, 20, widths[c] / 2 - 20},
-                          alpha(focus ? kText2 : kText3, a), 2);
+                gfx::text(cols[c] + widths[c] - 18, y + row_h / 2 + 8, right, {gfx::Medium, 20, widths[c] / 2 - 20},
+                          alpha(focus || fingers ? kText2 : kText3, a), 2);
         }
+        if (fingers)
+            gfx::pop_scissor();
     };
 
     /* Audio, then the title's versions when there are several. */
     const int na = (int)st.audio.size();
     const int nv = m_req->sources.size() > 1 ? (int)m_req->sources.size() : 0;
-    if (na == 0)
+    if (na == 0 && !(tall && m_col != 0))
         gfx::text(cols[0] + 18, top + 72, T("Ingen andre lydspor"), {gfx::Medium, 24}, alpha(kText3, a));
     column(0, na + nv, [&](int i, std::string &label, std::string &right, bool &sel, bool &) {
         if (i >= na) {
@@ -1712,26 +1860,67 @@ void PlayerUi::draw_tracks(const NuvioStatus &st, float a)
             if (right.empty() && x.downloads > 0) right = TN(x.downloads, "%d nedl.", "%d nedl.");
         });
         const float sy = top + 30 + (row_h + 4) + 40;   /* where the first result goes */
-        if (state == jelly5_subs::Busy)
+        if (tall && m_col != 2)
+            ;
+        else if (state == jelly5_subs::Busy)
             gfx::text(cols[2] + 18, sy, T("S\xC3\xB8ker \xE2\x80\xA6"), {gfx::Medium, 22}, alpha(kText3, a));
         else if (state == jelly5_subs::Done && found.empty())
             gfx::text(cols[2] + 18, sy, T("Fant ingen"), {gfx::Medium, 22}, alpha(kText3, a));
     }
-    draw_pad_hints(r.x + 56, r.y + r.h - 48, {{PadButton::Circle, T("Lukk")}}, 0, 26, a);
+    if (!fingers)
+        draw_pad_hints(r.x + 56, r.y + r.h - 48, {{PadButton::Circle, T("Lukk")}}, 0, 26, a);
 }
 
 /* Episoder: seasons on the left, the season's episodes as a list of stills
  * with title, runtime, synopsis and progress; "Spiller nå" on this one. */
 void PlayerUi::draw_episodes(float a, float dt)
 {
-    const gfx::Rect r{160, 120, W - 320, H - 240};
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const gfx::Rect r = panel();
     glass(r, a);
+    close_zone(r, a);
     gfx::text(r.x + 56, r.y + 86, T("Episoder"), {gfx::Bold, 40}, alpha(kText, a));
     gfx::text(r.x + 56 + gfx::text_width(T("Episoder"), {gfx::Bold, 40}) + 22, r.y + 86, m_req->header_title(),
-              {gfx::Medium, 26, 900}, alpha(kText3, a));
+              {gfx::Medium, 26, tall ? 260.f : 900.f}, alpha(kText3, a));
 
     const std::vector<int> ss = seasons();
-    const float top = r.y + 140, col_h = r.h - 250, season_h = 66;   /* clear of the hints at the foot */
+    bool moving = false;
+    auto season_label = [&](int s) {
+        char b[32];
+        std::snprintf(b, sizeof b, s == 0 ? "%s" : "%s", "");
+        if (s == 0)
+            return std::string(T("Spesialer"));
+        std::snprintf(b, sizeof b, T("Sesong %d"), s);
+        return std::string(b);
+    };
+    auto pick_season = [this](int s) {
+        return [this, s] { m_ep_season = s, m_ep_index = 0, m_ep_col = 1, m_list_finger.snap(0), port_redraw(); };
+    };
+    float top = r.y + 140;
+    if (tall) {   /* the seasons in a row over the list */
+        std::vector<std::string> labels;
+        int on = 0;
+        for (size_t i = 0; i < ss.size(); i++) {
+            labels.push_back(season_label(ss[i]));
+            if (ss[i] == m_ep_season)
+                on = (int)i;
+        }
+        if (ss.size() > 1) {
+            const gfx::Rect strip{r.x + 14, top - 20, r.w - 28, 80};
+            const float len = pill_bar_width(labels);
+            if (m_season_finger.step(strip, touch::Axis::X, len - strip.w, dt))
+                m_dirty = true;
+            gfx::push_scissor(strip);
+            pill_bar(strip.x - m_season_finger.pos, top - 18, labels, on, false, m_season_drop, dt, a, &moving, strip.x - m_season_finger.pos, 0, 0,
+                     [&, ss](int i) { pick_season(ss[i])(); });
+            gfx::pop_scissor();
+            top += 84;
+        } else {
+            top -= 10;
+        }
+    }
+    if (!tall) {
+    const float col_h = r.h - 250, season_h = 66;   /* clear of the hints at the foot */
     /* More seasons than fit: the column scrolls, the season shown kept in view. */
     int si = 0;
     for (size_t i = 0; i < ss.size(); i++)
@@ -1741,7 +1930,7 @@ void PlayerUi::draw_episodes(float a, float dt)
     if (m_ep_season_scroll.value < 0)
         m_ep_season_scroll.snap(want);
     m_ep_season_scroll.to(want);
-    bool moving = m_ep_season_scroll.step(dt, 12.f);
+    moving = m_ep_season_scroll.step(dt, 12.f);
     const float sy = m_ep_season_scroll.value;
     /* The drop is never cut (the season shown is always in view); only the labels
      * of an overflowing column are. */
@@ -1763,21 +1952,30 @@ void PlayerUi::draw_episodes(float a, float dt)
         else
             std::snprintf(label, sizeof label, T("Sesong %d"), ss[i]);
         const bool active = ss[i] == m_ep_season;
+        touch::zone({r.x + 30, y, 320, season_h}, pick_season(ss[i]), 0, 0);
         gfx::text(r.x + 64, y + 38, label, {active ? gfx::Bold : gfx::Medium, 25}, alpha(active ? kText : kText2, a));
     }
     if (clip) {
         gfx::pop_fade_mask();
         gfx::pop_scissor();
     }
+    }
 
     const std::vector<int> eps = episodes_in(m_ep_season);
-    const float lx = r.x + 360, lw = r.w - 400, row_h = 178;
-    const float view_h = r.h - 180;   /* the list runs to the foot: the hints are under the seasons */
+    const float lx = tall ? r.x + 14 : r.x + 360, lw = tall ? r.w - 28 : r.w - 400, row_h = tall ? 150 : 178;
+    const float view_h = tall ? r.y + r.h - top - 20 : r.h - 180;   /* the list runs to the foot: the hints are under the seasons */
     m_ep_index = std::min(m_ep_index, std::max(0, (int)eps.size() - 1));
-    m_ep_scroll.to(std::max(0.f, std::min(std::max(0.f, eps.size() * row_h - view_h), (m_ep_index - 1) * row_h)));
-    m_ep_scroll.step(dt, 12.f);
+    if (fingers) {
+        if (m_list_finger.step({lx, top - 10, lw, view_h + 10}, touch::Axis::Y, eps.size() * row_h - view_h, dt))
+            m_dirty = true;
+        m_ep_scroll.snap(m_list_finger.pos);
+    } else {
+        m_ep_scroll.to(std::max(0.f, std::min(std::max(0.f, eps.size() * row_h - view_h), (m_ep_index - 1) * row_h)));
+        m_ep_scroll.step(dt, 12.f);
+        m_list_finger.snap(m_ep_scroll.value);
+    }
     gfx::push_scissor({lx - 20, top - 10, lw + 40, view_h + 10});
-    if (m_ep_col == 1 && m_ep_index < (int)eps.size())
+    if (m_ep_col == 1 && m_ep_index < (int)eps.size() && !fingers)
         m_ep_drop.to({lx, top + m_ep_index * row_h - m_ep_scroll.value, lw, row_h - 14}, m_ep_index, r.x,
                      r.y - m_ep_scroll.value);
     else
@@ -1793,11 +1991,12 @@ void PlayerUi::draw_episodes(float a, float dt)
         if (y > top + view_h || y + row_h < top - 10)
             continue;
         const NuvioEpisode &e = m_req->episodes[eps[i]];
-        const bool focus = m_ep_col == 1 && (int)i == m_ep_index;
+        const bool focus = m_ep_col == 1 && (int)i == m_ep_index && !fingers;
+        touch::zone({lx, y, lw, row_h - 10}, [this, i] { m_ep_col = 1, m_ep_index = (int)i; }, NUVIO_BTN_CROSS, 0);
         const bool here = e.season == m_req->season && e.episode == m_req->episode;
         const gfx::Rect row{lx, y, lw, row_h - 14};
         (void)row;
-        const gfx::Rect th{lx + 18, y + 12, 250, 140};
+        const gfx::Rect th{lx + 14, y + 12, tall ? 200.f : 250.f, tall ? 112.f : 140.f};
         gfx::push_opacity(a);
         art::draw(th, e.thumbnail, e.blurhash, 480, 270, 10);
         if (e.progress > 0 && e.progress < 100) {
@@ -1808,7 +2007,13 @@ void PlayerUi::draw_episodes(float a, float dt)
         const float tx = th.x + th.w + 26;
         char title[300];
         std::snprintf(title, sizeof title, "%d. %s", e.episode, e.title.c_str());
-        float hx = tx + gfx::text(tx, y + 48, title, {gfx::Bold, 26, lw - 520}, alpha(focus ? kText : kText2, a));
+        float hx = tx + gfx::text(tx, y + (tall ? 40 : 48), title, {gfx::Bold, tall ? 22.f : 26.f, tall ? lw - 250 : lw - 520}, alpha(focus || fingers ? kText : kText2, a));
+        if (tall) {   /* what it is and where it stands, on a line of its own */
+            gfx::text(tx, y + 70, here ? T("SPILLER NÅ") : e.watched ? e.runtime + "  \xC2\xB7  " + T("Sett") : e.runtime,
+                      {here ? gfx::Bold : gfx::Medium, 18, lw - 250}, alpha(here ? kAccent : kText3, a));
+            gfx::text(tx, y + 100, e.overview, {gfx::Regular, 18, lw - 250, 1}, alpha(kText3, a));
+            continue;
+        }
         if (here) {
             const float pw = gfx::text_width(T("SPILLER NÅ"), {gfx::Bold, 16}) + 32;
             gfx::fill({hx + 14, y + 24, pw, 30}, alpha(0xe600a4dcu, a), 15);
@@ -1831,7 +2036,8 @@ void PlayerUi::draw_episodes(float a, float dt)
     float hw = 26 * 0.9f;
     for (const PadHint &h : hints)
         hw += pad_hint_width(h.button, h.label, 26);
-    if (hw <= lx - 20 - (r.x + 56)) {
+    if (fingers) {
+    } else if (hw <= lx - 20 - (r.x + 56)) {
         draw_pad_hints(r.x + 56, r.y + r.h - 48, hints, 0, 26, a);
     } else {
         draw_pad_hints(r.x + 56, r.y + r.h - 92, {hints[0]}, 0, 26, a);
@@ -1846,11 +2052,18 @@ void PlayerUi::draw_error(const NuvioStatus &st)
         return;
     gfx::push_opacity(a_error.value);
     gfx::fill({0, 0, W, H}, 0xe6080b10u);
-    gfx::text(W / 2, 470, T("Kunne ikke spille av"), {gfx::Bold, 52}, kText, 1);
-    gfx::text(W / 2, 530, st.error, {gfx::Medium, 26, 1300, 2, 36}, kText2, 1);
-    const gfx::Rect b{W / 2 - 130, 620, 260, 76};
+    const float my = H / 2 - 70;
+    gfx::text(W / 2, my, T("Kunne ikke spille av"), {gfx::Bold, gfx::tall() ? 40.f : 52.f}, kText, 1);
+    const float ew = std::min(1300.f, W - 80);
+    if (gfx::text_width(st.error, {gfx::Medium, 26}) <= ew)
+        gfx::text(W / 2, my + 60, st.error, {gfx::Medium, 26}, kText2, 1);
+    else
+        gfx::text((W - ew) / 2, my + 60, st.error, {gfx::Medium, 26, ew, 3, 36}, kText2);
+    const gfx::Rect b{W / 2 - 130, my + 170, 260, 76};
+    touch::cover_all();
+    touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CROSS, 0);
     glass_panel(b, 16, 1.f, false, 1.f);
-    gfx::text(W / 2, 668, T("Tilbake"), {gfx::Bold, 26}, kText, 1);
+    gfx::text(W / 2, b.y + 48, T("Tilbake"), {gfx::Bold, 26}, kText, 1);
     gfx::pop_opacity();
 }
 
@@ -2110,6 +2323,10 @@ void PlayerUi::draw_music(const NuvioStatus &st)
     }
     gfx::fill_hgradient({0, 0, W, H}, 0x8c07070au, 0xd907070au);
 
+    if (gfx::tall()) {
+        draw_music_tall(st);
+        return;
+    }
     const float cs = 600, cx = 200, cy = (H - cs) / 2 - 10;
     const gfx::Rect cover{cx, cy, cs, cs};
     gfx::shadow(cover, 24, 60, 0.75f, 26);
@@ -2161,6 +2378,7 @@ void PlayerUi::draw_music(const NuvioStatus &st)
     const float h = m_seeking ? 10.f : 8.f;
     gfx::fill({x, by - h / 2, w, h}, 0x38ffffffu, h / 2);
     const float px = x + w * (float)std::min(1.0, std::max(0.0, pos / d));
+    music_slide(st, x, by, w);
     gfx::fill({x, by - h / 2, px - x, h}, 0xffffffffu, h / 2);
     if (m_seeking)
         gfx::fill({px - 13, by - 13, 26, 26}, 0xffffffffu, 13);
@@ -2186,11 +2404,97 @@ void PlayerUi::draw_music(const NuvioStatus &st)
     else
         pause_glyph(mid, ty, 32, kText);
     skip(mid + 120, ty, 30, true, has_next() ? kText : kText3);
-    gfx::text(mid - 135, ty + 70, "L1", {gfx::SemiBold, 18}, kText3, 1);
-    gfx::text(mid + 135, ty + 70, "R1", {gfx::SemiBold, 18}, kText3, 1);
+    if (!touch::on()) {
+        gfx::text(mid - 135, ty + 70, "L1", {gfx::SemiBold, 18}, kText3, 1);
+        gfx::text(mid + 135, ty + 70, "R1", {gfx::SemiBold, 18}, kText3, 1);
+    }
+    music_zones(mid, ty, 135);
 
     if (r.has_next && !r.next.title.empty())
         gfx::text(x, H - 90, T("Neste: ") + r.next.title, {gfx::Medium, 24, w}, kText3);
+}
+
+/* Fingers on the music's bar and its three buttons. */
+void PlayerUi::music_slide(const NuvioStatus &st, float x, float y, float w)
+{
+    float fx = 0;
+    const touch::Pan p = touch::slide(&m_bar_key, {x - 20, y - 44, w + 40, 88}, &fx);
+    if (p == touch::None || st.duration <= 0)
+        return;
+    m_seek_target = std::max(0.0, std::min(st.duration - 1, (double)((fx - x) / w) * st.duration));
+    m_seeking = p == touch::Dragging;
+    m_seek_commit_at = st.now + 3600;
+    m_dirty = true;
+    if (p == touch::Released)
+        m_touch_cmds.push_back({OsdCmd::SeekTo, m_seek_target});
+}
+
+void PlayerUi::music_zones(float mid, float y, float gap)
+{
+    touch::zone({mid - gap - 60, y - 60, 120, 120}, nullptr, NUVIO_BTN_L1, 0);
+    touch::zone({mid - 62, y - 62, 124, 124}, [this] { m_seeking = false; }, NUVIO_BTN_CROSS, 0);
+    touch::zone({mid + gap - 60, y - 60, 120, 120}, nullptr, NUVIO_BTN_R1, 0);
+}
+
+/* The phone upright: the cover, the track under it, the bar and the buttons at the thumb. */
+void PlayerUi::draw_music_tall(const NuvioStatus &st)
+{
+    const NuvioRequest &r = *m_req;
+    const float foot = H - std::max(40.f, gfx::safe_bottom() + 20), ty = foot - 110, by = ty - 170;
+    const float top = top_y() + 110, room = by - 170 - top;
+    const float cs = std::min(W - 130, room), cx = (W - cs) / 2, cy = top + (room - cs) / 2;
+    const bool words = !r.lyrics.empty() && m_lyrics_up;
+    if (words) {
+        draw_lyrics(st, kPad, W - 2 * kPad, top - 20, by - 150);
+        touch::zone({0, top - 20, W, by - 150 - top}, [this] { m_lyrics_up = false; port_redraw(); }, 0, 0);
+    } else {
+        const gfx::Rect cover{cx, cy, cs, cs};
+        gfx::shadow(cover, 24, 60, 0.7f, 26);
+        art::draw(cover, r.cover, r.cover_blurhash, 800, 800, 26, 1.f, 0xff1c1c22u);
+        if (!r.lyrics.empty()) {
+            const gfx::Rect chip{cover.x + cs - 74, cover.y + cs - 74, 58, 58};
+            glass_panel(chip, 29, 1.f, false);
+            draw_icon(Icon::Subtitles, chip.x + 29, chip.y + 29, 32, 1.f);
+            touch::zone(cover, [this] { m_lyrics_up = true; port_redraw(); }, 0, 0);
+        }
+    }
+    gfx::text(kPad + 10, by - 86, r.title, {gfx::Bold, 36, W - 2 * kPad - 20}, kText);
+    gfx::text(kPad + 10, by - 44, r.artist, {gfx::Medium, 25, W - 2 * kPad - 20}, kText2);
+    const float x = kPad + 10, w = W - 2 * x;
+    music_slide(st, x, by, w);
+    const double d = st.duration > 0 ? st.duration : 1, pos = m_seeking ? m_seek_target : st.position;
+    const float px = x + w * (float)std::min(1.0, std::max(0.0, pos / d)), h = m_seeking ? 12.f : 8.f;
+    gfx::fill({x, by - h / 2, w, h}, 0x38ffffffu, h / 2);
+    gfx::fill({x, by - h / 2, px - x, h}, 0xffffffffu, h / 2);
+    gfx::fill({px - 11, by - 11, 22, 22}, 0xffffffffu, 11);
+    gfx::text(x, by + 42, fmt_time(pos), {gfx::SemiBold, 20}, kText2);
+    if (st.duration > 0)
+        gfx::text(x + w, by + 42, "\xE2\x88\x92" + fmt_time(std::max(0.0, d - pos)), {gfx::SemiBold, 20}, kText2, 2);
+    const bool has_prev = !r.episodes.empty() && r.episodes.front().episode != r.episode;
+    draw_icon(Icon::Prev, W / 2 - 180, ty, 62, has_prev ? 1.f : 0.4f);
+    glass_panel({W / 2 - 58, ty - 58, 116, 116}, 58, 1.f, false, 1.f);
+    draw_icon(st.paused || !st.started ? Icon::Play : Icon::Pause, W / 2, ty, 64, 1.f);
+    draw_icon(Icon::Next, W / 2 + 180, ty, 62, has_next() ? 1.f : 0.4f);
+    music_zones(W / 2, ty, 180);
+}
+
+/* A sheet over the picture: most of the TV; upright the phone's lower part. */
+gfx::Rect PlayerUi::panel() const
+{
+    if (!gfx::tall())
+        return {160, 120, W - 320, H - 240};
+    const float t = std::max(top_y() + 20, H * 0.3f);
+    return {16, t, W - 32, H - t - std::max(16.f, gfx::safe_bottom() * 0.6f)};
+}
+
+void PlayerUi::close_zone(const gfx::Rect &r, float a)
+{
+    if (!touch::on() || a < 0.5f)
+        return;
+    auto close = [this] { m_overlay = Overlay::None, m_style_open = m_find_open = false, m_col = std::min(m_col, 1), port_redraw(); };
+    touch::zone(gfx::canvas(), close, 0, 0);
+    touch::zone(r, nullptr, 0, 0);
+    icon_button(Icon::Close, r.x + r.w - 54, r.y + 58, 60, 0, a, close);
 }
 
 /* L3: Jellyfin's "Playback Info" for this player, top right over the picture:
@@ -2210,11 +2514,11 @@ void PlayerUi::draw_stats(const NuvioStatus &st)
         rows.push_back({T("Hvorfor"), m_req->transcode_reasons});
     rows.insert(rows.end(), st.stats.begin(), st.stats.end());
 
-    const float w = 640, lh = 34, head = 46;
+    const float w = std::min(640.f, W - 40), lh = 34, head = 46;
     float h = 40;
     for (const auto &r : rows)
         h += r.first[0] == '#' ? head : lh;
-    const gfx::Rect pr{W - kPad - w + (1.f - a) * 40, 90, w, h};
+    const gfx::Rect pr{(gfx::tall() ? 20 : W - kPad - w) + (1.f - a) * 40, gfx::tall() ? top_y() + 90 : 90, w, h};
     gfx::push_opacity(a);
     glass_panel(pr, 24, 1.f);
     float y = pr.y + 20;
@@ -2295,7 +2599,27 @@ void PlayerUi::draw(const NuvioStatus &st)
     const bool overlay = m_overlay != Overlay::None;
     a_loading.to(st.started || !st.error.empty() || m_music ? 0.f : 1.f);
     a_loading.step(dt, 8.f);
-    a_controls.to((m_controls || m_seeking || st.paused) && !overlay && !m_asking ? 1.f : 0.f);
+    m_last_pos = st.position, m_last_dur = st.duration;
+    if (!m_music && !overlay && !m_asking && st.error.empty())
+        touch::zone(gfx::canvas(), [this] {   /* a tap: the controls, on and off; two at a side: ten seconds */
+            const double t = m_now;
+            const float x = touch::down_x();
+            const int side = x < W * 0.36f ? -1 : x > W * 0.64f ? 1 : 0;
+            if (side && side == m_tap_side && t - m_tap_at < 0.35 && !m_live) {
+                m_touch_cmds.push_back({OsdCmd::SeekTo, std::max(0.0, std::min(m_last_dur > 0 ? m_last_dur - 1 : 1e9, m_last_pos + 10.0 * side))});
+                toast(side > 0 ? "+10 s" : "\xE2\x88\x92" "10 s", t);
+                m_toast_until = t + 0.7;
+                m_controls = false;
+            } else if (m_controls) {
+                m_controls = false;
+            } else {
+                show_controls(t, Zone::Bar);
+            }
+            m_tap_side = side, m_tap_at = t;
+            m_dirty = true;
+            m_input_at = t;
+        }, 0, NUVIO_BTN_L3);
+    a_controls.to((m_controls || m_seeking || (st.paused && !touch::on())) && !overlay && !m_asking ? 1.f : 0.f);
     a_controls.step(dt, 12.f);
     a_overlay.to(overlay ? 1.f : 0.f);
     a_overlay.step(dt, 12.f);
@@ -2345,6 +2669,7 @@ void PlayerUi::draw(const NuvioStatus &st)
     const float oa = smoothstep(a_overlay.value);
     if (oa > 0.01f) {
         gfx::fill({0, 0, W, H}, alpha(0x8c000000u, oa));
+        touch::cover_all();
         gfx::push_opacity(1.f);
         if (m_overlay_drawn == Overlay::Tracks)
             draw_tracks(st, oa);
@@ -2373,7 +2698,7 @@ void PlayerUi::draw(const NuvioStatus &st)
     if (a_toast.value > 0.01f && !m_toast.empty()) {
         const gfx::TextStyle ts{gfx::SemiBold, 22};
         const float w = gfx::text_width(m_toast, ts) + 60;
-        const gfx::Rect r{W / 2 - w / 2, 50 - (1.f - a_toast.value) * 20, w, 58};
+        const gfx::Rect r{W / 2 - w / 2, (gfx::tall() ? top_y() + 86 : 50) - (1.f - a_toast.value) * 20, w, 58};
         gfx::push_opacity(a_toast.value);
         glass(r, 1.f);
         gfx::text(W / 2, r.y + 38, m_toast, ts, kText, 1);

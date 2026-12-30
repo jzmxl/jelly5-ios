@@ -79,6 +79,7 @@ uint32_t press(float x, float y, bool is_long)
 
 bool on() { return s_on; }
 void set_on(bool v) { s_on = v; }
+float down_x() { return s_start.x; }
 bool busy()
 {
     std::lock_guard<std::mutex> g(s_lock);

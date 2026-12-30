@@ -55,6 +55,7 @@ private:
     jf::Client &m_client;
     int m_row = 0;
     Anim m_scroll;
+    touch::Scroller m_finger;
     Lifts m_lifts;
     Drop m_drop;                        /* the focus */
     bool m_animating = false;

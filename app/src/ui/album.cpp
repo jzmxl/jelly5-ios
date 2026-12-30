@@ -18,7 +18,7 @@ namespace {
 
 constexpr float kCover = 520, kTop = 190;
 #define kListX (kPad + kCover + 90)
-constexpr float kListTop = 600, kRowH = 66;
+constexpr float kListTopTv = 600, kRowH = 66;
 
 std::string duration(int64_t ticks)
 {
@@ -181,16 +181,29 @@ void Album::draw(double now, float dt)
     gfx::fill_hgradient(gfx::canvas(), 0x9907070au, 0xe607070au);
     gfx::vr_world();   /* PS VR2: the page floats */
 
-    const gfx::Rect cr{kPad, kTop, kCover, kCover};
+    /* The TV layout keeps the album still and scrolls its tracks; upright it is one page. */
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const int count = (int)m_tracks.size();
+    const float cover_d = tall ? 430 : kCover, ty0 = tall ? top_y() + 84 : kTop;
+    const float list_at = tall ? ty0 + cover_d + 380 : kListTopTv;   /* on the page, before scrolling */
+    if (fingers) {
+        const float end = list_at + count * kRowH + (tall ? gfx::safe_bottom() + 40 : 40);
+        if (m_finger.step(tall ? gfx::canvas() : gfx::Rect{kListX - 60, 0, gfx::W, gfx::H}, touch::Axis::Y, end - gfx::H, dt))
+            m_animating = true;
+    }
+    const float off = tall ? m_finger.pos : 0, kListTop = list_at - off;
+    const gfx::Rect cr{tall ? (gfx::W - cover_d) / 2 : kPad, ty0 - off, cover_d, cover_d};
     gfx::shadow(cr, 20, 44, 0.4f, 14);
     art::draw(cr, cover, m_album.primary_blurhash, 800, 800, 20, 1.f, 0xff1c1c22u);
 
     /* Title, artist, year · tracks · minutes. */
-    const float x = kListX, w = gfx::W - kPad - x;
-    gfx::text(x, kTop + 70, m_album.name, {gfx::Bold, 60, w}, kText);
+    const float x = tall ? kPad : kListX, w = gfx::W - kPad - x, cx = tall ? gfx::W / 2 : x;
+    const float ht = tall ? cr.y + cover_d - 10 : kTop;   /* upright the words stand under the cover, in the middle */
+    const int al = tall ? 1 : 0;
+    gfx::text(cx, ht + 70, m_album.name, {gfx::Bold, tall ? 40.f : 60.f, w}, kText, al);
     const std::string by = m_playlist ? std::string(T("Spilleliste")) : m_album.album_artist;
     if (!by.empty())
-        gfx::text(x, kTop + 124, by, {gfx::Medium, 32, w}, kText2);
+        gfx::text(cx, ht + 124, by, {gfx::Medium, tall ? 27.f : 32.f, w}, kText2, al);
     std::string meta;
     if (m_album.year)
         meta = std::to_string(m_album.year);
@@ -203,27 +216,34 @@ void Album::draw(double now, float dt)
         meta += (meta.empty() ? "" : " \xC2\xB7 ") + (m_playlist ? TN(n, "%d tittel", "%d titler") : TN(n, "%d spor", "%d spor")) +
                 " \xC2\xB7 " + TN(min, "%d min", "%d min");
     }
-    gfx::text(x, kTop + 168, meta, {gfx::Medium, 24}, alpha(kText3, m_content.value));
+    gfx::text(cx, ht + 168, meta, {gfx::Medium, tall ? 22.f : 24.f, w}, alpha(kText3, m_content.value), al);
 
     /* Spill av, Tilfeldig, Miks, the artist. */
     /* Glass buttons, the focus drop, then the labels. */
     const std::vector<Button> bs = buttons();
-    if (m_in_tracks)
+    if (m_in_tracks || fingers)
         m_btn_drop.hide();
     for (int pass = 0; pass < 2; pass++) {
         if (pass == 1)
             m_btn_drop.draw(dt, 1.f, &m_animating, 16);
-        float bx = x;
+        float bx = x, byy = ht + (tall ? 200 : 230);
         for (int i = 0; i < (int)bs.size(); i++) {
-            const bool focus = !m_in_tracks && m_button == i;
+            const bool focus = !m_in_tracks && !fingers && m_button == i;
             const gfx::TextStyle st{gfx::Bold, 26};
             const std::string label = bs[i] == PlayAll   ? T("Spill av")
                                       : bs[i] == Shuffle ? T("Tilfeldig")
                                       : bs[i] == Mix     ? T("Miks")
                                                          : m_album.album_artist + " \xE2\x80\xBA";
             /* The artist's button takes what is left of the row (a long language, a long name). */
-            const float bw = std::min({520.f, gfx::text_width(label, st), std::max(160.f, gfx::W - kPad - bx - 80)}) + 80;
-            const gfx::Rect r{bx, kTop + 230, bw, 76};
+            float bw = std::min({520.f, gfx::text_width(label, st), std::max(160.f, gfx::W - kPad - bx - 80)}) + 80;
+            if (tall) {   /* two and two */
+                bw = (w - 20) / 2;
+                if (i == 2)
+                    bx = x, byy += 92;
+            }
+            const gfx::Rect r{bx, byy, bw, 76};
+            if (pass == 1)
+                touch::zone(r, [this, i] { m_in_tracks = false, m_button = i; }, NUVIO_BTN_CROSS, 0);
             bx += bw + 20;
             if (pass == 0) {
                 glass_panel(r, 16, 1.f, false);
@@ -238,14 +258,20 @@ void Album::draw(double now, float dt)
     /* Tracks: the list scrolls so the focused one stays in view. */
     const int n = (int)m_tracks.size();
     const int visible = (int)((gfx::H - kListTop - 40) / kRowH);
-    m_scroll.to((float)std::max(0, std::min(m_track - visible / 2, n - visible)) * kRowH);
-    if (m_scroll.step(dt, 12.f))
-        m_animating = true;
+    if (fingers) {
+        m_scroll.snap(tall ? 0.f : m_finger.pos);
+    } else {
+        m_scroll.to((float)std::max(0, std::min(m_track - visible / 2, n - visible)) * kRowH);
+        if (m_scroll.step(dt, 12.f))
+            m_animating = true;
+        m_finger.snap(tall ? 0.f : m_scroll.value);
+    }
     gfx::push_opacity(m_content.value);
-    gfx::push_scissor({0, kListTop - 8, gfx::W, gfx::H - kListTop + 8});
+    if (!tall)
+        gfx::push_scissor({0, kListTop - 8, gfx::W, gfx::H - kListTop + 8});
     /* A playlist numbers its own order: its items' track and disc numbers are their albums'. */
     const bool discs = !m_playlist && n > 0 && m_tracks.back().parent_index > 1;
-    if (m_in_tracks && m_track < n)
+    if (m_in_tracks && m_track < n && !fingers)
         m_track_drop.to({x - 20, kListTop + m_track * kRowH - m_scroll.value, w + 20, kRowH - 6}, m_track, 0,
                         -m_scroll.value);
     else
@@ -253,10 +279,11 @@ void Album::draw(double now, float dt)
     m_track_drop.draw(dt, 1.f, &m_animating, 14);
     for (int i = 0; i < n; i++) {
         const float y = kListTop + i * kRowH - m_scroll.value;
-        if (y < kListTop - kRowH || y > gfx::H)
+        if (y < (tall ? 0 : kListTop) - kRowH || y > gfx::H)
             continue;
+        touch::zone({x - 20, y, w + 20, kRowH}, [this, i] { m_in_tracks = true, m_track = i; });
         const jf::Item &t = m_tracks[i];
-        const bool focus = m_in_tracks && i == m_track;
+        const bool focus = m_in_tracks && i == m_track && !fingers;
         const uint32_t fg = kText, dim = focus ? kText2 : kText3;
         char num[16];
         if (discs)
@@ -267,7 +294,8 @@ void Album::draw(double now, float dt)
         marquee_text(x + 60, y + 40, t.name, {focus ? gfx::Bold : gfx::Medium, 25, w - 200}, fg, focus);
         gfx::text(x + w - 20, y + 40, duration(t.runtime_ticks), {gfx::Medium, 22}, dim, 2);
     }
-    gfx::pop_scissor();
+    if (!tall)
+        gfx::pop_scissor();
     gfx::pop_opacity();
     if (!m_loaded)
         m_animating = true;

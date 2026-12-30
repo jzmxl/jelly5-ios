@@ -103,7 +103,7 @@ struct Track {
 
 /* What mpv last said. */
 struct Said {
-    double pos = 0, dur = 0, cache = 0;
+    double pos = 0, dur = 0, cache = 0, aspect = 0;
     bool pause = false, stalled = false, eof = false, loaded = false, shown = false, ended = false, error = false;
     std::string error_text, gamma, primaries;
     std::vector<Track> tracks;
@@ -196,8 +196,11 @@ void pump()
                 const mpv_node &node = *(mpv_node *)p->data;
                 if (n == "track-list")
                     read_tracks(node);
-                else
+                else {
                     s_said.gamma = node_s(node, "gamma"), s_said.primaries = node_s(node, "primaries");
+                    if (const mpv_node *v = key(node, "aspect"); v && v->format == MPV_FORMAT_DOUBLE && s_said.aspect <= 0)
+                        s_said.aspect = v->u.double_;
+                }
             }
             break;
         }
@@ -767,6 +770,8 @@ bool nuvio_player_stop_requested(void)
     const std::atomic<bool> *stop = s_stop;
     return stop && *stop;
 }
+static std::atomic<bool> s_resized{false};
+extern "C" void port_video_resized(void) { s_resized = true; }
 extern "C" void nuvio_player_leave(void) { port_player_active(0, 0); }
 
 bool nuvio_player_now_playing(NuvioStatus *st, NuvioRequest *req, unsigned *track)
@@ -823,7 +828,7 @@ extern "C" void nuvio_player_init(int)
     o("demuxer-max-back-bytes", "40MiB");
     o("network-timeout", "15");
     o("audio-pitch-correction", "yes");
-    o("sub-font-provider", "none");
+    o("sub-font-provider", layer ? "auto" : "none");   /* the phone's fonts for what Inter lacks */
     o("sub-fonts-dir", (std::string(port_assets_dir()) + "/fonts").c_str());
     o("sub-font", "Inter");
     o("sub-use-margins", "yes");
@@ -867,6 +872,7 @@ extern "C" void nuvio_player_run(const char *json)
     set("demuxer-readahead-secs", std::to_string(std::max(10, settings::get().local.buffer_s)));
     set("keepaspect", "yes");
     set("panscan", "0");
+    set("video-aspect-override", "no");
     if (headless) {
         std::lock_guard<std::mutex> g(s_now_lock);
         s_now_request = s.req;
@@ -1041,6 +1047,15 @@ extern "C" void nuvio_player_run(const char *json)
             }
             usleep(15000);
             continue;
+        }
+        /* mpv looks at its layer's size only when the picture's shape changes: turned round, the
+         * shape changes by a hair. */
+        if (s_resized && s.started && s_said.aspect > 0) {
+            static bool odd = false;
+            s_resized = false, odd = !odd;
+            char b[32];
+            std::snprintf(b, sizeof b, "%.6f", s_said.aspect * (odd ? 1.0004 : 0.9996));
+            set("video-aspect-override", b);
         }
         const float lift = s_osd.subtitle_lift();   /* px of 1080 the controls take */
         const float pos = std::round((100.f - s_style.offset_pct - lift / gfx::H * 100.f) * 2) / 2;

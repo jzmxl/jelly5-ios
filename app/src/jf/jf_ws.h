@@ -13,11 +13,16 @@
 #include <string>
 #include <vector>
 
+#ifndef __APPLE__   /* (the iPhone uses its own: ios/App/net.mm) */
 typedef struct ssl_st SSL;
 typedef struct ssl_ctx_st SSL_CTX;
+#endif
 
 namespace jf {
 
+#ifdef __APPLE__
+struct PhoneSocket;
+#endif
 class WebSocket {
 public:
     WebSocket() = default;
@@ -32,6 +37,12 @@ public:
     /* 1: a text message in *out; 0: nothing within timeout_ms; -1: closed or failed. */
     int recv(std::string *out, int timeout_ms);
     void close();
+#ifdef __APPLE__
+    bool is_open() const { return m_socket != nullptr; }
+
+private:
+    PhoneSocket *m_socket = nullptr;
+#else
     bool is_open() const { return m_fd >= 0; }
 
 private:
@@ -45,6 +56,7 @@ private:
     SSL_CTX *m_ctx = nullptr;
     SSL *m_ssl = nullptr;
     std::string m_pending;              /* bytes read past the handshake */
+#endif
 };
 
 } // namespace jf

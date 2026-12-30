@@ -7,10 +7,14 @@
 
 #include "evo_boot_trace.h"
 
+#ifdef __APPLE__      /* the iPhone decodes pictures itself */
+#include "image.h"
+#else
 #include <stdio.h>    /* jpeglib.h needs FILE */
 #include <jpeglib.h>
 #include <png.h>
 #include <webp/decode.h>
+#endif
 
 #include "platform.h"
 
@@ -81,6 +85,7 @@ static void premultiply(ui_image *img)
     }
 }
 
+#ifndef __APPLE__
 static int decode_png(const uint8_t *d, size_t n, ui_image *out)
 {
     png_image pi;
@@ -238,6 +243,8 @@ static int decode_webp(const uint8_t *d, size_t n, ui_image *out)
     return 0;
 }
 
+#endif
+
 static int decode_svg(const uint8_t *d, size_t n, int max_w, int max_h, ui_image *out)
 {
     char *text = (char *)malloc(n + 1);
@@ -283,6 +290,11 @@ int ui_image_decode(const uint8_t *d, size_t n, int max_w, int max_h, ui_image *
     memset(out, 0, sizeof *out);
     if (!d || n < 12)
         return -1;
+#ifdef __APPLE__
+    if (!looks_like_svg(d, n))
+        return port_image_decode(d, n, max_w, max_h, out);
+    rc = decode_svg(d, n, max_w, max_h, &raw);
+#else
     if (!memcmp(d, "\x89PNG", 4))
         rc = decode_png(d, n, &raw);
     else if (d[0] == 0xff && d[1] == 0xd8)
@@ -293,6 +305,7 @@ int ui_image_decode(const uint8_t *d, size_t n, int max_w, int max_h, ui_image *
         rc = decode_svg(d, n, max_w, max_h, &raw);
     else
         rc = -1;
+#endif
     if (rc != 0)
         return -1;
     premultiply(&raw);

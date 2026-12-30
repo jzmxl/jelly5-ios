@@ -30,6 +30,7 @@ void port_set_active(int on);                      /* 0: in the background, no d
 int port_is_active(void);
 void port_redraw(void);                            /* something outside changed: draw once */
 int port_take_redraw(void);
+void port_video_resized(void);                    /* the picture's layer has a new size */
 void port_touch(int phase, float x, float y);      /* 0 down 1 move 2 up 3 cancel; px */
 void port_button(uint32_t button, int down);       /* a paired controller, NUVIO_BTN_* */
 void port_keyboard_text(const char *text, int done);   /* done: 1 accepted, 2 cancelled */

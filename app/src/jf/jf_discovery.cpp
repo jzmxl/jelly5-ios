@@ -10,6 +10,8 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -82,6 +84,28 @@ std::vector<FoundServer> discover(int timeout_ms)
     int sent = 0;
     for (const char *ask : kAsk)
         sent += sendto(fd, ask, strlen(ask), 0, (const struct sockaddr *)&to, sizeof to) >= 0;
+#ifdef __APPLE__
+    /* iOS lets no app shout to a whole network without Apple's leave: the phone asks each
+     * address on its own (small) network instead. */
+    struct ifaddrs *all = nullptr;
+    if (getifaddrs(&all) == 0) {
+        for (const struct ifaddrs *i = all; i; i = i->ifa_next) {
+            if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !i->ifa_netmask || !(i->ifa_flags & IFF_UP) ||
+                (i->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)))
+                continue;
+            const uint32_t me = ntohl(((const struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
+            const uint32_t mask = ntohl(((const struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr) | 0xffffff00u;
+            for (uint32_t a = (me & mask) + 1; a < (me | ~mask); a++) {
+                to.sin_addr.s_addr = htonl(a);
+                for (const char *ask : kAsk)
+                    sent += sendto(fd, ask, strlen(ask), 0, (const struct sockaddr *)&to, sizeof to) >= 0;
+                if (a % 32 == 0)
+                    usleep(4000);   /* not faster than the radio takes them */
+            }
+        }
+        freeifaddrs(all);
+    }
+#endif
     if (!sent) {
         close(fd);
         return out;

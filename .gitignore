@@ -1,0 +1,8 @@
+ios/Jelly5.xcodeproj
+ios/Info.plist
+ios/build
+ios/sim
+ios/packages
+out/
+__pycache__/
+*.log

@@ -1,0 +1,75 @@
+name: Jelly5
+options: { bundleIdPrefix: uk.co.jzmxl, deploymentTarget: { iOS: "16.0" } }
+packages:
+  MPVKit: { url: https://github.com/mpvkit/MPVKit.git, exactVersion: 1.1.1 }
+targets:
+  Jelly5:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Assets.xcassets
+      - { path: ../app/src, excludes: ["jf/jf_ws.cpp", "**/*.txt"] }
+      - { path: ../app/third_party/cJSON.c }
+      - { path: ../port, includes: ["*.cpp", "*.h"], excludes: ["device_gl.cpp", "host/**", "include/**", "shaders/**"] }
+      - { path: ../app/assets, type: folder, buildPhase: resources }
+      - { path: ../LICENSE, buildPhase: resources }
+      - { path: ../THIRD_PARTY_NOTICES.md, buildPhase: resources }
+    dependencies:
+      - { package: MPVKit, product: MPVKit-GPL }
+      - { sdk: AVFoundation.framework }
+      - { sdk: CoreText.framework }
+      - { sdk: GameController.framework }
+      - { sdk: ImageIO.framework }
+      - { sdk: MediaPlayer.framework }
+      - { sdk: Metal.framework }
+      - { sdk: QuartzCore.framework }
+      - { sdk: UIKit.framework }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.jzmxl.jelly5
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CLANG_ENABLE_OBJC_ARC: YES
+        CLANG_ENABLE_MODULES: YES
+        CLANG_CXX_LANGUAGE_STANDARD: gnu++17
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        GCC_OPTIMIZATION_LEVEL: "2"
+        GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "JELLY5_AV1=1"]
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+        OTHER_CFLAGS: ["$(inherited)", "-include", "$(SRCROOT)/../port/include/port_version.h"]
+        USE_HEADERMAP: NO
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/App
+          - $(SRCROOT)/../port
+          - $(SRCROOT)/../port/include
+          - $(SRCROOT)/../app/src
+          - $(SRCROOT)/../app/src/jf
+          - $(SRCROOT)/../app/third_party
+          - $(BUILT_PRODUCTS_DIR)/Libmpv.framework/Headers
+          - $(BUILT_PRODUCTS_DIR)/Libfreetype.framework/Headers/freetype2
+          - $(BUILT_PRODUCTS_DIR)/Libharfbuzz.framework/Headers/harfbuzz
+          - $(BUILT_PRODUCTS_DIR)/Libfribidi.framework/Headers/fribidi
+        STRIP_INSTALLED_PRODUCT: YES
+        DEAD_CODE_STRIPPING: YES
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Jelly5
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: { UIColorName: Dark }
+        UIUserInterfaceStyle: Dark
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: true
+        CADisableMinimumFrameDurationOnPhone: true
+        UIBackgroundModes: [audio]
+        ITSAppUsesNonExemptEncryption: false
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false, UISceneConfigurations: {} }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: Finds your Jellyfin server and plays from it.
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true, NSAllowsLocalNetworking: true }
+        GCSupportsControllerUserInteraction: true
+        GCSupportedGameControllers: [{ ProfileName: ExtendedGamepad }]

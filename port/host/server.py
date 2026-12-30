@@ -156,7 +156,7 @@ class H(BaseHTTPRequestHandler):
             state['user'] = j['Username']; me['Name'] = j['Username']; return self.out(dict(AccessToken='tok', User=me))
         if p == '/Users/Me': return self.out(me)
         if p == '/UserViews': return self.list(LIBS, q)
-        if p == '/UserItems/Resume': return self.list(sorted((i for i in by('Movie', 'Episode') if i['UserData']['PlaybackPositionTicks'] > 0), key=lambda i: -i['UserData'].get('At', 0)), q)
+        if p == '/UserItems/Resume': return self.list(sorted((i for i in by('Movie', 'Episode') if i['UserData']['PlaybackPositionTicks'] > 0 and q.get('parentid', '') in ('', i.get('ParentId'), i.get('SeriesId'))), key=lambda i: -i['UserData'].get('At', 0)), q)
         if p == '/Shows/NextUp': return self.list([e for e in by('Episode') if e['IndexNumber'] == 1 and e['ParentIndexNumber'] == 1 and q.get('seriesid', e['SeriesId']) == e['SeriesId']], q)
         if p == '/Items/Latest':
             t = items[q['parentid']]['CollectionType']; return self.out({'movies': by('Movie')[::-1], 'tvshows': by('Series'), 'music': by('MusicAlbum')}[t][:int(q.get('limit', 16))])

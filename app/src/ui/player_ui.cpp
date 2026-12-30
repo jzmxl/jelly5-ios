@@ -1251,7 +1251,8 @@ void PlayerUi::draw_chapters(const NuvioStatus &st, float a, float dt)
     }
     gfx::pop_fade_mask();
     gfx::pop_scissor();
-    draw_pad_hints(r.x + 56, r.y + r.h - 48, {{PadButton::Cross, T("Spill herfra")}, {PadButton::Circle, T("Lukk")}}, 0,
+    if (!fingers)
+        draw_pad_hints(r.x + 56, r.y + r.h - 48, {{PadButton::Cross, T("Spill herfra")}, {PadButton::Circle, T("Lukk")}}, 0,
                    26, a);
 }
 
@@ -1311,7 +1312,7 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
 
     const bool tall = gfx::tall(), fingers = touch::on();
     if (fingers) {   /* what a phone's player has and a controller needs no button for */
-        const float ty = tall ? top_y() + 34 : 66;
+        const float ty = tall ? top_y() + 34 : 102;
         icon_button(Icon::Close, tall ? 36 + 34 : 66, ty, tall ? 68 : 76, 0, a, [this] { m_touch_cmds.push_back({OsdCmd::Stop}); });
         if (!m_live) {
             const float gap = tall ? 190 : 260, big = tall ? 118 : 136, small = tall ? 82 : 94;
@@ -1377,7 +1378,7 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
     }
     if (!sub.empty())
         gfx::text(tall ? x : x + 18, ty, sub, {gfx::Medium, tall ? 24.f : 26.f, tall ? W - 2 * kPad - 190 : W - x - 500}, alpha(kText2, a));
-    if (st.duration > 0)
+    if (st.duration > 0 && !(tall && m_seeking))
         gfx::text(W - kPad, ty, T("Slutter kl. ") + clock_at(st.duration - st.position), {gfx::Medium, tall ? 20.f : 22.f},
                   alpha(kText3, a), 2);
 
@@ -1418,7 +1419,10 @@ void PlayerUi::draw_controls(const NuvioStatus &st)
                             : bs[i] == Button::PrevChannel ? Icon::Prev
                                                          : Icon::Next;
             draw_icon(ic, cx, y0 + 36, 38, a);
-            gfx::text(cx, y0 + 76, button_label(bs[i]), {gfx::SemiBold, 16, w1 - 10}, alpha(kText2, a), 1);
+            std::string label = button_label(bs[i]);
+            if (gfx::text_width(label, {gfx::SemiBold, 16}) > w1 - 10 && bs[i] == Button::Tracks)
+                label = T("Undertekster");
+            gfx::text(cx, y0 + 76, label, {gfx::SemiBold, 16, w1 - 10}, alpha(kText2, a), 1);
             if (a > 0.5f)
                 touch::zone({bar.x + i * w1, y0, w1, bar_h}, [this, i] { m_seeking = false, m_controls = true, m_zone = Zone::Buttons, m_button = (int)i; }, NUVIO_BTN_CROSS, 0);
         }
@@ -1543,7 +1547,7 @@ void PlayerUi::draw_loading(const NuvioStatus &st)
         gfx::fill_vgradient({0, 2 * third, W, H - 2 * third}, 0xcc000000u, 0xe6000000u);
     }
     if (touch::on())
-        icon_button(Icon::Close, gfx::tall() ? 36 + 34 : 66, gfx::tall() ? top_y() + 34 : 66, gfx::tall() ? 68 : 76, 0, a, [this] { m_touch_cmds.push_back({OsdCmd::Stop}); });
+        icon_button(Icon::Close, gfx::tall() ? 36 + 34 : 66, gfx::tall() ? top_y() + 34 : 102, gfx::tall() ? 68 : 76, 0, a, [this] { m_touch_cmds.push_back({OsdCmd::Stop}); });
     /* Only the picture: no logo flashing up in the moment before playback. If the
      * stream is slow to open (over 2 s), quiet dots say it is still coming. */
     const float t = (float)(st.now - m_load_since);
@@ -1563,7 +1567,7 @@ void PlayerUi::draw_loading(const NuvioStatus &st)
 void PlayerUi::draw_skip_next(const NuvioStatus &st)
 {
     /* Hopp over intro / rulletekst / ...: a glass pill, Cross acts (concept .skip.focus). */
-    const int k = current_skip(st);
+    const int k = m_seeking && touch::on() ? -1 : current_skip(st);   /* a finger on the bar: the preview has the room */
     a_skip.to(k >= 0 ? 1.f : 0.f);
     if (a_skip.value > 0.01f) {
         static std::string label;   /* kept while it fades out (no T() in a static initializer) */
@@ -1618,7 +1622,7 @@ void PlayerUi::draw_skip_next(const NuvioStatus &st)
                                       : pad_hint_width(PadButton::Cross, T("Spill av"), 24) + 24 * 0.9f +
                                             pad_hint_width(PadButton::Circle, T("Se rulletekst"), 24);
         const float cw_card = std::min(std::max(560.f, 270 + line_w + 8), W - 2 * kPad);
-        const gfx::Rect r{W - kPad - cw_card, H - (gfx::tall() ? 520 + gfx::safe_bottom() : 440) - (1.f - a_next.value) * 20 + (m_controls ? 0 : 290), cw_card,
+        const gfx::Rect r{W - kPad - cw_card, std::min(H - 156 - std::max(36.f, gfx::safe_bottom()), H - (gfx::tall() ? 520 + gfx::safe_bottom() : 440) + (m_controls ? 0 : 290)) - (1.f - a_next.value) * 20, cw_card,
                           156};
         /* As the skip button: the glass drop when ✕ plays it (the controls
          * hidden, or on the bar); while the viewer moves through the buttons, ✕
@@ -1743,8 +1747,7 @@ void PlayerUi::draw_tracks(const NuvioStatus &st, float a)
             const uint32_t fg = focus || selected ? kText : dim ? kText3 : kText2;
             float lx = cols[c] + 18;
             if (selected) {   /* a check, drawn: two bars */
-                gfx::fill({lx, y + row_h / 2 - 1, 8, 3}, alpha(fg, a), 1.5f);
-                gfx::fill({lx + 6, y + row_h / 2 - 8, 3, 13}, alpha(fg, a), 1.5f);
+                draw_icon(Icon::Check, lx + 8, y + row_h / 2, 24, a);
             }
             lx += 28;
             /* The tags on the right keep their width; the name gives way (at most half the column). */

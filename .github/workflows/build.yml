@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - run: curl -sSfL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp/x && echo /tmp/x/xcodegen/bin >> "$GITHUB_PATH"
       - run: cd ios && xcodegen generate
       - name: Build unsigned app
         run: |
@@ -31,7 +31,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen ffmpeg && python3 -m pip install --break-system-packages -q pillow
+      - run: curl -sSfL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp/x && echo /tmp/x/xcodegen/bin >> "$GITHUB_PATH"
+      - run: (which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg) && python3 -m pip install --break-system-packages -q pillow
       - run: cd ios && xcodegen generate
       - name: Build for the simulator
         run: |

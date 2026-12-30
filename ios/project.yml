@@ -21,6 +21,7 @@ targets:
       - { sdk: CoreText.framework }
       - { sdk: GameController.framework }
       - { sdk: ImageIO.framework }
+      - { sdk: IOSurface.framework }
       - { sdk: MediaPlayer.framework }
       - { sdk: Metal.framework }
       - { sdk: QuartzCore.framework }

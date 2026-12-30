@@ -409,7 +409,9 @@ const char *port_assets_dir(void)
 }
 void port_notify(const char *t)
 {
-    NSString *s = text(t);
+    NSString *s = [text(t) componentsSeparatedByString:@"\n"].firstObject;   /* (the rest is for a log) */
+    if ([s hasPrefix:@"Jelly5: "] && s.length > 9)
+        s = [[s substringWithRange:NSMakeRange(8, 1)].uppercaseString stringByAppendingString:[s substringFromIndex:9]];
     dispatch_async(dispatch_get_main_queue(), ^{ [s_screen say:s]; });
 }
 void port_keyboard_show(int kind, const char *title, const char *initial)

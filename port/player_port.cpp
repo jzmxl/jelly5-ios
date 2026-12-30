@@ -271,16 +271,17 @@ std::vector<Sub> s_subs;
 int s_sub_on = -1, s_sub_delay = 0;
 nuvio_sub_style s_style = {100, 0xffffff, 0, 1, 0.0f, 0.0f};
 float s_lift = -1;
+bool s_tall = false;
 
 void apply_style()
 {
     char b[16];
-    setf("sub-font-size", 44.0 * s_style.size_pct / 100.0);
+    setf("sub-font-size", (s_tall ? 16.5 : 44.0) * s_style.size_pct / 100.0);   /* of 720 lines: the screen's height */
     std::snprintf(b, sizeof b, "#%06X", s_style.color & 0xffffff);
     set("sub-color", b);
     set("sub-bold", s_style.bold ? "yes" : "no");
-    set("sub-border-size", s_style.outline ? "2.4" : "0");
-    set("sub-shadow-offset", s_style.outline ? "1" : "0");
+    set("sub-border-size", s_style.outline ? (s_tall ? "1" : "2.4") : "0");
+    set("sub-shadow-offset", s_style.outline ? (s_tall ? "0.4" : "1") : "0");
     std::snprintf(b, sizeof b, "#%02X000000", (unsigned)std::lround(255 * std::max(0.f, std::min(1.f, s_style.background))));
     set("sub-back-color", b);
     s_lift = -1;
@@ -884,7 +885,7 @@ extern "C" void nuvio_player_run(const char *json)
     }
 
     double last_report = 0, last_auto = 0, last_pos_change = 0, last_pos = 0, stats_at = 0, told_at = 0;
-    bool away = false, away_paused = false;
+    bool away = false;
     std::vector<OsdCommand> cmds;
     touch::clear();
 
@@ -898,7 +899,6 @@ extern "C" void nuvio_player_run(const char *json)
         if (!headless && !music && !port_is_active()) {
             if (!away) {
                 away = true;
-                away_paused = !s_said.pause;
                 set("pause", "yes");
                 set("vid", "no");
                 if (s.started)
@@ -910,8 +910,8 @@ extern "C" void nuvio_player_run(const char *json)
         if (away) {   /* back: the picture again, waiting for the viewer */
             away = false;
             set("vid", "auto");
-            if (away_paused)
-                s_said.pause = true;
+            s_said.pause = true;
+            s_osd.back(now);
             port_redraw();
         }
 
@@ -1055,7 +1055,21 @@ extern "C" void nuvio_player_run(const char *json)
             set("video-aspect-override", b);
         }
         const float lift = s_osd.subtitle_lift();   /* px of 1080 the controls take */
-        const float pos = std::round((100.f - s_style.offset_pct - lift / gfx::H * 100.f) * 2) / 2;
+        float at = 100.f - s_style.offset_pct - lift / gfx::H * 100.f;
+        if (gfx::tall() != s_tall) {
+            s_tall = gfx::tall();
+            apply_style();
+        }
+        if (s_tall) {   /* upright: written just under the picture, or low on it where it fills the screen */
+            const bool own_place = [] {   /* styled subtitles say themselves where they go */
+                std::lock_guard<std::mutex> g(s_subs_lock);
+                return s_sub_on >= 0 && s_sub_on < (int)s_subs.size() && !std::strncmp(s_subs[s_sub_on].t.codec, "ass", 3);
+            }();
+            const float half = s_said.aspect > 0 ? (float)(gfx::W / s_said.aspect / 2 / gfx::H * 100) : 13.f;
+            at = own_place ? 100.f : s.st.view_mode == 1 ? 84.f : std::min(92.f, 50.f + half + 6.5f);
+            at -= own_place ? 0.f : s_style.offset_pct;
+        }
+        const float pos = std::round(at * 2) / 2;
         if (pos != s_lift) {
             s_lift = pos;
             setf("sub-pos", std::max(0.f, pos));

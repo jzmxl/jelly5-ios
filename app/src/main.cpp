@@ -2653,6 +2653,7 @@ extern "C" void jelly5_app_main(void)
         State::Resolved resolved;   /* a phone's Play or an Instant Mix, found */
         if (!chose && phase == Phase::Home && s_home_version == s_model_version && take_resolved(&resolved)) {
             play_resolved(resolved);
+            animating = true;   /* the screen may be another one now */
             last = now_s();
             waited = true;
             continue;
@@ -2665,6 +2666,7 @@ extern "C" void jelly5_app_main(void)
             remote::Command rc;
             if (remote::take(&rc)) {
                 remote_idle(rc);
+                animating = true;   /* the screen may be another one now */
                 last = now_s();
                 waited = true;
                 continue;
@@ -2674,6 +2676,7 @@ extern "C" void jelly5_app_main(void)
             const std::vector<jf::Item> queue = std::move(s_queue);
             s_queue.clear();
             play(chosen, from_start, shuffle, queue.empty() ? nullptr : &queue, s_queue_start);
+            animating = true;   /* the screen may be another one now */
             last = now_s();
             waited = true;
             continue;

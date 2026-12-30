@@ -65,6 +65,8 @@ public:
     bool wants_frame(const NuvioStatus &st);
 
     bool visible() const { return true; }
+    /* The app is back on the screen: the controls, so a film that waits says so. */
+    void back(double now) { show_controls(now, Zone::Bar); }
     float subtitle_lift() const;
     void toast(const std::string &text, double now);
     void playback_ended(const NuvioStatus &st, std::vector<OsdCommand> &out);

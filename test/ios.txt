@@ -53,14 +53,13 @@ wait 1
 shot 10-subtitles-list
 tap 0.5 0.15
 wait 4
+shot 10-subtitles-upright
 turn sideways
 wait 4
 shot 11-subtitles
 shot away
 wait 3
 shot 12-back-again
-tap 0.5 0.25
-wait 1
 tap 0.5 0.5
 wait 4
 shot 13-goes-on

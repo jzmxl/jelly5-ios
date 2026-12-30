@@ -194,6 +194,8 @@ uint32_t poll()
         std::lock_guard<std::mutex> g(s_lock);
         ev.swap(s_events);
     }
+    if (!ev.empty())
+        port_redraw();   /* whatever it does shows, also where it presses no button */
     uint32_t out = 0;
     for (size_t i = 0; i < ev.size(); i++) {
         const Event &e = ev[i];

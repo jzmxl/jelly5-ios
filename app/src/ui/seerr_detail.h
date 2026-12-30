@@ -81,6 +81,8 @@ private:
     std::vector<jf::Item> m_rows[2];
     int m_row = -1, m_cols[2] = {0, 0};
     Anim m_page, m_rscroll[2];
+    touch::Scroller m_finger, m_along[2];
+    float m_content_h = 0;
     std::map<std::string, Anim> m_lift;
 };
 

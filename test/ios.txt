@@ -21,7 +21,7 @@ wait 1
 tap 0.5 0.422
 wait 12
 shot 03-home
-tap 0.318 0.945
+tap 0.273 0.945
 wait 5
 shot 04-films
 tap 0.166 0.496

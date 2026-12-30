@@ -844,8 +844,7 @@ void Detail::draw_top(float y0, float dt)
         const uint32_t fg = kText;
         const float cy = r.y + r.h / 2;
         if (bs[i] == PlayButton) {
-            for (int s = 0; s < 14; s++)   /* play glyph */
-                gfx::fill({(tall && pct < 0 ? r.x + r.w / 2 - gfx::text_width(label, st) / 2 - 24 : r.x + 40 * k) + s * 1.5f, cy - (14 - s), 1.5f, (14 - s) * 2.f}, fg);
+            draw_icon(Icon::Play, (tall && pct < 0 ? r.x + r.w / 2 - gfx::text_width(label, st) / 2 - 24 : r.x + 40 * k) + 9, cy, 38, 1.f);
             float tx = r.x + (40 + 30 + 14) * k;
             if (tall && pct < 0) {   /* (the words in the middle) */
                 tx = r.x + r.w / 2 - gfx::text_width(label, st) / 2 + 10;
@@ -869,20 +868,17 @@ void Detail::draw_top(float y0, float dt)
             const bool seen = m_view.item.played;
             const uint32_t cc = seen ? 0xff30d158u : alpha(fg, 0.85f);
             const float gx = r.x + 30 * k, gy = cy + 2;
-            for (int s = 0; s < 6; s++)
-                gfx::fill({gx + s * 1.6f, gy - 4 + s * 1.6f, 3.2f, 3.2f}, cc, 1.f);
-            for (int s = 0; s < 11; s++)
-                gfx::fill({gx + 8 + s * 1.6f, gy + 4 - s * 1.8f, 3.2f, 3.2f}, cc, 1.f);
+            if (seen) {
+                gfx::fill({gx - 2, cy - 14, 28, 28}, cc, 14);
+                draw_icon(Icon::Check, gx + 12, cy, 20, 1.f);
+            } else {
+                draw_icon(Icon::Check, gx + 12, cy, 30, 0.9f);
+            }
             gfx::text(r.x + 30 * k + 34, cy + 9, seen ? T("Sett") : T("Merk som sett"), st, fg);
         } else {
             /* A heart from two discs and a stack of shrinking bars (no glyph needed). */
             const bool fav = m_view.item.favorite;
-            const uint32_t hc = fav ? 0xffff5a7au : alpha(fg, 0.85f);
-            const float hx = r.x + r.w / 2, hy = cy - 4;
-            gfx::fill({hx - 13, hy - 9, 15, 15}, hc, 7.5f);
-            gfx::fill({hx - 2, hy - 9, 15, 15}, hc, 7.5f);
-            for (int s = 0; s < 12; s++)
-                gfx::fill({hx - 13 + s * 1.1f, hy + s * 1.15f, 26 - s * 2.2f, 1.6f}, hc);
+            draw_icon(fav ? Icon::HeartOn : Icon::Heart, r.x + r.w / 2, cy, 36, 1.f);
         }
         bx += w + 20;
     }

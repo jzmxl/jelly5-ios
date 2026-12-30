@@ -108,12 +108,13 @@ void SyncPlayScreen::draw(double now, float dt)
     gfx::fill(gfx::canvas(), kBg);
     gfx::fill_vgradient({0, 0, gfx::W, 500}, 0x33302048u, 0x00000000u);
     gfx::vr_world();   /* PS VR2: the page floats */
-    const float left = 360, width = gfx::W - 2 * left;
-    gfx::text(left, 200, T("Se sammen"), {gfx::Bold, 64}, kText);
-    gfx::text(left, 256,
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float left = tall ? 32 : 360, width = gfx::W - 2 * left, ty = tall ? top_y() + 160 : 200;
+    gfx::text(left, ty, T("Se sammen"), {gfx::Bold, tall ? 48.f : 64.f}, kText);
+    gfx::text(left, ty + 56,
               in_group ? T("Du er med i en gruppe. Det noen i gruppen starter, spilles for alle, i takt.")
                        : T("Se det samme samtidig som andre på denne Jellyfin-serveren, i takt. Den som starter noe, starter det for alle."),
-              {gfx::Regular, 24, width, 2, 34}, kText2);
+              {gfx::Regular, 24, width, tall ? 4 : 2, 34}, kText2);
 
     struct Row {
         std::string label, value;
@@ -132,7 +133,7 @@ void SyncPlayScreen::draw(double now, float dt)
     m_row = std::min(m_row, (int)rows.size() - 1);
     /* Rows' places: the actions, a gap, then the groups. */
     std::vector<float> ys;
-    float y = 360;
+    float y = ty + (tall ? 220 : 160);
     const size_t actions = in_group ? 2u : 1u;
     for (size_t r = 0; r < rows.size(); r++) {
         ys.push_back(y);
@@ -142,10 +143,13 @@ void SyncPlayScreen::draw(double now, float dt)
     }
     /* More than fit above the hints: the list scrolls with the focus kept mid-way;
      * the cards and text are cut at its ends, never the drop. */
-    const float view_top = 340, view_bottom = gfx::H - 130, content = ys.back() + 84 + 8 - view_top;
+    const float view_top = ty + (tall ? 200 : 140), view_bottom = gfx::H - (tall ? 40 : 130), content = ys.back() + 84 + 8 - view_top;
     bool anim = false;
     const bool clip = content > view_bottom - view_top;
-    if (clip) {
+    if (fingers) {
+        anim = m_finger.step({0, view_top, gfx::W, view_bottom - view_top}, touch::Axis::Y, content - (view_bottom - view_top), dt);
+        m_scroll.snap(m_finger.pos);
+    } else if (clip) {
         const float c = ys[m_row] + 42 - view_top;
         m_scroll.to(std::max(0.f, std::min(content - (view_bottom - view_top), c - (view_bottom - view_top) / 2)));
         anim = m_scroll.step(dt, 12.f);
@@ -163,25 +167,32 @@ void SyncPlayScreen::draw(double now, float dt)
         glass_panel({left - 8, ys[actions] - 8, width + 16, ys.back() + 84 - ys[actions] + 16}, 24, 1.f, false);
     if (clip)
         gfx::pop_scissor();
-    m_drop.to({left, ys[m_row], width, 84}, m_row, 0, -sy);
+    if (fingers)
+        m_drop.hide();
+    else
+        m_drop.to({left, ys[m_row], width, 84}, m_row, 0, -sy);
     m_drop.draw(dt, 1.f, &anim, 16);
     if (clip)
         gfx::push_scissor({0, view_top, gfx::W, view_bottom - view_top});
     for (size_t r = 0; r < rows.size(); r++) {
-        const bool focus = (int)r == m_row;
+        const bool focus = (int)r == m_row && !fingers;
+        touch::zone({left, ys[r], width, 84}, [this, r] { m_row = (int)r; }, NUVIO_BTN_CROSS, 0);
         const gfx::Rect rr{left, ys[r], width, 84};
         const uint32_t fg = rows[r].danger ? 0xffff7a7au : kText;
-        marquee_text(rr.x + 32, rr.y + rr.h / 2 + 9, rows[r].label, {focus ? gfx::Bold : gfx::SemiBold, 26, width - 500},
+        marquee_text(rr.x + 32, rr.y + rr.h / 2 + 9, rows[r].label, {focus ? gfx::Bold : gfx::SemiBold, 26, tall ? width * 0.6f : width - 500},
                      fg, focus);
         if (!rows[r].value.empty())
-            marquee_text(rr.x + rr.w - 32, rr.y + rr.h / 2 + 9, rows[r].value, {gfx::Medium, 22, 440},
+            marquee_text(rr.x + rr.w - 32, rr.y + rr.h / 2 + 9, rows[r].value, {gfx::Medium, 22, tall ? width * 0.35f - 40 : 440},
                          focus ? kText : kText2, focus, 2);
     }
     if (clip)
         gfx::pop_scissor();
     if (loaded && groups.empty())
         gfx::text(left + 8, y + 40, T("Ingen andre grupper akkurat nå."), {gfx::Medium, 22}, kText3);
-    draw_pad_hints(left, gfx::H - 78, {{PadButton::Circle, T("Tilbake")}}, 0, 26);
+    if (fingers)
+        back_button();
+    else
+        draw_pad_hints(left, gfx::H - 78, {{PadButton::Circle, T("Tilbake")}}, 0, 26);
 }
 
 } // namespace ui

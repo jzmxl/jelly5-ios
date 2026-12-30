@@ -11,6 +11,7 @@ const char *port_assets_dir(void);                 /* holds fonts/ and brand/ */
 void port_notify(const char *text);                /* a short note over the app */
 void port_keyboard_show(int kind, const char *title, const char *initial);   /* ime::Kind */
 void port_keyboard_hide(void);
+void port_open_url(const char *url);               /* a trailer, in the browser or YouTube */
 const char *port_language(void);                   /* "en-GB" */
 const char *port_device_id(void);                  /* stays the same between starts */
 const char *port_device_name(void);

@@ -4,35 +4,51 @@ on:
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
-  build:
-    runs-on: macos-15
+  ipa:
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen ffmpeg && python3 -m pip install --break-system-packages -q pillow
+      - run: brew install xcodegen
       - run: cd ios && xcodegen generate
       - name: Build unsigned app
         run: |
           set -o pipefail
           cd ios && xcodebuild -project Jelly5.xcodeproj -scheme Jelly5 -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build -clonedSourcePackagesDirPath packages CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build > ../device.log 2>&1 \
-            || { grep -E "error:|Undefined|ld: |not found" -A3 ../device.log | head -120; tail -5 ../device.log; exit 1; }
+            || { grep -E "error:|Undefined|ld: |not found" -A3 ../device.log | head -150; tail -5 ../device.log; exit 1; }
       - name: Package ipa
         run: |
           mkdir -p out/Payload && cp -R ios/build/Build/Products/Release-iphoneos/Jelly5.app out/Payload/
-          cd out && zip -qry Jelly5.ipa Payload && unzip -tq Jelly5.ipa && ls -lh Jelly5.ipa && ls Payload/Jelly5.app && rm -r Payload
+          cd out && zip -qry Jelly5.ipa Payload && unzip -tq Jelly5.ipa && ls -lh Jelly5.ipa && ls -lh Payload/Jelly5.app && rm -r Payload
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: out/Jelly5.ipa }
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { runner: [macos-15-intel, macos-15] }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen ffmpeg && python3 -m pip install --break-system-packages -q pillow
+      - run: cd ios && xcodegen generate
       - name: Build for the simulator
         run: |
           cd ios && xcodebuild -project Jelly5.xcodeproj -scheme Jelly5 -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            ARCHS=arm64 -derivedDataPath sim -clonedSourcePackagesDirPath packages CODE_SIGNING_ALLOWED=NO build > ../sim.log 2>&1 \
-            || { grep -E "error:|Undefined|ld: " -A3 ../sim.log | head -60; exit 1; }
+            ARCHS=$(uname -m) -derivedDataPath sim -clonedSourcePackagesDirPath packages CODE_SIGNING_ALLOWED=NO build > ../sim.log 2>&1 \
+            || { grep -E "error:|Undefined|ld: " -A3 ../sim.log | head -100; exit 1; }
       - name: Try it in a simulator against a pretend server
         run: test/ios.sh ios/sim/Build/Products/Debug-iphonesimulator/Jelly5.app out/test
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: test, path: out/test }
+        with: { name: "test-${{ matrix.runner }}", path: out/test }
+  release:
+    needs: [ipa]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ipa }
       - name: Add the download
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v1.0-${{ github.run_number }}" out/Jelly5.ipa --target "$GITHUB_SHA" --title "Jelly5 for iPhone 1.0 (${{ github.run_number }})" --notes "Jelly5.ipa is unsigned, so sign it with your own certificate."
+        run: gh release create "v1.0-${{ github.run_number }}" Jelly5.ipa -R ${{ github.repository }} --target "$GITHUB_SHA" --title "Jelly5 for iPhone 1.0 (${{ github.run_number }})" --notes "Jelly5.ipa is unsigned, so sign it with your own certificate."

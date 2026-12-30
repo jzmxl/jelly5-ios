@@ -67,10 +67,27 @@ def named(kind, name): return next(i for i in by(kind) if i['Name'] == name)
 def watched(it, pct): it['UserData'].update(PlaybackPositionTicks=int(it['RunTimeTicks'] * pct / 100), PlayedPercentage=pct)
 watched(named('Movie', 'Copper Sky'), 38); watched(named('Movie', 'Winter Garden'), 71); watched(by('Episode')[3], 22)
 
+# Live TV: invented channels and a week of invented programmes
+CHANNELS = [add(n, 'TvChannel', ChannelNumber=str(101 + i), ImageTags=dict(Primary='p')) for i, n in enumerate(('North One', 'North Two', 'Tide TV', 'Kestrel Sport', 'Newsroom 24', 'Little Fox', 'Cinema Lane', 'Ridge', 'Harbour Radio TV', 'Meadow', 'Channel Nine and a Half', 'Late'))]
+SHOWN = (('The Morning Ferry', {}), ('Kestrel Cup: Rovers v Harbour', dict(IsSports=True, IsLive=True)), ('News at the Hour', dict(IsNews=True)), ('Copper Sky', dict(IsMovie=True)), ('Fox and Friend', dict(IsKids=True, IsSeries=True, EpisodeTitle='The Snow Day')), ('A Very Long Programme Title That Does Not Fit Anywhere', dict(IsSeries=True)), ('Garden Doctors', dict(IsSeries=True, IsNew=True)))
+TIMERS = {}
+iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%S.0000000Z', time.gmtime(t))
+def programmes(ch, a, b):
+    k = int(ch['ChannelNumber']); t = int(a // 86400) * 86400 - 7200; out = []
+    while t < b:
+        n = random.Random(f'{k}/{t}'); d = n.choice((15, 30, 30, 45, 60, 110)) * 60; name, more = SHOWN[n.randrange(len(SHOWN))]
+        if t + d > a:
+            i = iid(f'prog{k}/{t}'); out.append(dict(Id=i, Type='Program', Name=name, ChannelId=ch['Id'], ChannelName=ch['Name'], StartDate=iso(t), EndDate=iso(t + d), ImageTags=dict(Primary='p'), Overview='An invented programme, with an invented story that goes on for long enough to take two lines and then some more.', **more))
+            if i in TIMERS: out[-1]['TimerId'] = 't' + i
+            items.setdefault(i, dict(Id=i, Name=name, Type='Program', Look=name))
+        t += d
+    return out
+def when(t): return time.mktime(time.strptime(t[:19], '%Y-%m-%dT%H:%M:%S')) - time.timezone
+
 def art(it, kind, w):
     name = it.get('Look', it['Name']); h, rnd = hue(name), random.Random(name)
     W, H = {'Primary': (400, 600), 'Backdrop': (1280, 720), 'Thumb': (640, 360), 'Logo': (800, 240)}[kind]
-    if kind == 'Primary' and it['Type'] in ('Episode', 'CollectionFolder'): W, H = 640, 360
+    if kind == 'Primary' and it['Type'] in ('Episode', 'CollectionFolder', 'Program', 'TvChannel'): W, H = 640, 360
     if kind == 'Primary' and it['Type'] in ('MusicAlbum', 'Audio', 'MusicArtist', 'Person'): W, H = 500, 500
     out = io.BytesIO()
     if kind == 'Logo':
@@ -145,11 +162,12 @@ class H(BaseHTTPRequestHandler):
         seg = p.strip('/').split('/'); m = self.command
         if '/Images/' not in p: LOG.write(f'{m} {p} {json.dumps(q) if m == "GET" else body.decode()[:300]}\n')
         if state['fail'] and '/Videos/' not in p: self.close_connection = True; return
-        me = dict(Id='u1', Name=state.get('user', 'Jamal'), Configuration=dict(AudioLanguagePreference='eng', SubtitleLanguagePreference='eng', SubtitleMode='Default', EnableNextEpisodeAutoPlay=True, HidePlayedInLatest=True), Policy=dict(IsAdministrator=True))
+        me = dict(Id='u1', Name=state.get('user', 'Jamal'), Configuration=dict(AudioLanguagePreference='eng', SubtitleLanguagePreference='eng', SubtitleMode='Default', EnableNextEpisodeAutoPlay=True, HidePlayedInLatest=True), Policy=dict(EnableLiveTvAccess=True, EnableLiveTvManagement=True, IsAdministrator=True))
         if p == '/System/Info/Public': return self.out(dict(ServerName='Test Server', Version='10.11.0', Id='srv1', ProductName='Jellyfin Server'))
         if p == '/Users/Public': return self.out([])
         if p == '/QuickConnect/Enabled': return self.out(True)
         if p == '/QuickConnect/Initiate': return self.out(dict(Code='418204', Secret='s'))
+        if p == '/QuickConnect/Authorize': return self.out(True)
         if p == '/QuickConnect/Connect': return self.out(dict(Authenticated=False))
         if p == '/Users/AuthenticateByName':
             if j.get('Pw') != 'jelly': return self.out({}, code=401)
@@ -160,6 +178,17 @@ class H(BaseHTTPRequestHandler):
         if p == '/Shows/NextUp': return self.list([e for e in by('Episode') if e['IndexNumber'] == 1 and e['ParentIndexNumber'] == 1 and q.get('seriesid', e['SeriesId']) == e['SeriesId']], q)
         if p == '/Items/Latest':
             t = items[q['parentid']]['CollectionType']; return self.out({'movies': by('Movie')[::-1], 'tvshows': by('Series'), 'music': by('MusicAlbum')}[t][:int(q.get('limit', 16))])
+        if p == '/LiveTv/Info': return self.out(dict(IsEnabled=True, EnabledUsers=['u1']))
+        if p == '/LiveTv/Channels': return self.list(CHANNELS, q)
+        if p == '/LiveTv/Programs': return self.list([x for c in CHANNELS if c['Id'] in q['channelids'] for x in programmes(c, when(q['minenddate']), when(q['maxstartdate']))], {})
+        if p == '/LiveTv/Recordings': return self.list([], q)
+        if p == '/LiveTv/Timers' and m == 'GET': return self.out(dict(Items=[dict(Id='t' + i, Status='New', ProgramInfo=x) for i, x in TIMERS.items()]))
+        if p == '/LiveTv/Timers/Defaults':
+            now = time.time(); x = next((x for c in CHANNELS for x in programmes(c, now, now + 9 * 86400) if x['Id'] == q['programid']), {}); return self.out(dict(ProgramId=q['programid'], ProgramInfo=x))
+        if p == '/LiveTv/Timers': TIMERS[j['ProgramId']] = j.get('ProgramInfo', {}); return self.out(b'', code=204)
+        if p.startswith('/LiveTv/Timers/'): TIMERS.pop(seg[2][1:], 0); return self.out(b'', code=204)
+        if p == '/SyncPlay/List': return self.out([dict(GroupId='g1', GroupName="Orla's group", State='Idle', Participants=['Orla', 'Tobias'])])
+        if p.startswith('/SyncPlay/'): return self.out(b'', code=204)
         if p == '/Genres': return self.list([dict(Id=iid(g), Name=g, Type='Genre') for g in sorted({g for i in by('Movie', 'Series') for g in i['Genres']})], q)
         if p == '/Movies/Recommendations': return self.out([dict(BaselineItemName='Night Tide', RecommendationType='SimilarToRecentlyPlayed', Items=by('Movie')[4:12])])
         if p == '/Artists/AlbumArtists': return self.list(by('MusicArtist'), q)
@@ -206,6 +235,43 @@ class H(BaseHTTPRequestHandler):
             if seg[2] == 'InstantMix': return self.list(by('Audio'), q)
             if seg[2] == 'ThemeSongs': return self.list([], q)
         return self.out({}, code=404)
+# A pretend Seerr on 5055: the same films and shows, and some nobody has.
+WISH = [l.split('|') for l in FILMS + SHOWS]
+def wished(i, full=False):
+    n, g, r, y, o = WISH[i]; tv = i >= len(FILMS); asked = i in ASKED
+    d = dict(id=i + 1, mediaType='tv' if tv else 'movie', title=n, name=n, overview=o, voteAverage=float(r), releaseDate=y + '-05-01', firstAirDate=y + '-05-01', posterPath=f'/{i}.jpg', backdropPath=f'/{i}.jpg', genreIds=[1])
+    if asked: d['mediaInfo'] = dict(status=2, hasActiveRequest=True, requests=[dict(id=i + 1, status=1, requestedBy=dict(id=7), seasons=[])])
+    if full: d.update(tagline='Some lights are warnings.', runtime=112, episodeRunTime=[45], genres=[dict(id=1, name=x) for x in g.split(',')], credits=dict(cast=[dict(name=x) for x in ('Mara Ellison', 'Tobias Wren', 'June Okafor')]),
+        relatedVideos=[dict(name='Trailer', type='Trailer', site='YouTube', key='abc', url='https://www.youtube.com/watch?v=abc', size=1080)], externalIds=dict(tvdbId=5), seasons=[dict(seasonNumber=k, name=f'Season {k}', episodeCount=6) for k in range(1, 12)])
+    return d
+ASKED = set()
+class Seerr(H):
+    def route(self):
+        u = urlparse(self.path); p = u.path; m = self.command; body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        LOG.write(f'SEERR {m} {p} {body.decode()[:300]}\n')
+        if p.startswith('/imageproxy') or p.endswith('.jpg'):
+            i = int(re.search(r'(\d+)\.jpg', p)[1]); return self.out(*art(dict(Name=WISH[i][0], Type='Movie'), 'Backdrop' if 'original' in p or 'w1280' in p or 'w780' in p else 'Primary', 0))
+        p = p.replace('/api/v1', ''); page = lambda l: self.out(dict(page=1, totalPages=1, totalResults=len(l), results=l)); every = range(len(WISH)); user = dict(id=7, displayName='Jamal', permissions=2)
+        cookie = {'Set-Cookie': 'connect.sid=abc; Path=/; HttpOnly'}
+        if p == '/status': return self.out(dict(version='2.0.0'))
+        if p == '/settings/public': return self.out(dict(applicationTitle='Seerr', mediaServerType=2, partialRequestsEnabled=True, initialized=True))
+        if p.startswith('/auth/jellyfin/quickconnect/initiate'): return self.out(dict(code='123456', secret='s'))
+        if p.startswith('/auth/jellyfin/quickconnect/check'): return self.out(dict(authenticated=True))
+        if p.startswith('/auth/'): return self.out(user, extra=cookie)
+        if p == '/discover/trending': return page([wished(i) for i in every])
+        if p == '/search': return page([wished(i) for i in every if parse_qs(u.query)['query'][0].lower() in WISH[i][0].lower()])
+        if p.startswith('/discover/'): return page([wished(i) for i in every if (i >= len(FILMS)) == p.startswith('/discover/tv')])
+        if re.match(r'/(movie|tv)/\d+$', p): return self.out(wished(int(p.split('/')[2]) - 1, True))
+        if re.match(r'/(movie|tv)/\d+/', p): return page([wished(i) for i in every if (i >= len(FILMS)) == p.startswith('/tv')])
+        if p.startswith('/genres/'): return self.out([dict(id=1, name='Drama')])
+        if p in ('/service/radarr', '/service/sonarr'): return self.out([dict(id=0, name='Main', isDefault=True, activeProfileId=2, activeDirectory='/films')])
+        if p.startswith('/service/'): return self.out(dict(server=dict(id=0, name='Main', isDefault=True, activeProfileId=2, activeDirectory='/films'), profiles=[dict(id=1, name='Any'), dict(id=2, name='HD-1080p')], rootFolders=[dict(id=1, path='/films', freeSpace=9 * 10 ** 11)]))
+        if p.endswith('/quota'): return self.out(dict(movie=dict(limit=0, used=0), tv=dict(limit=0, used=0)))
+        if p.endswith('/requests'): return self.out(dict(results=[dict(id=i + 1, type='movie', status=1, media=dict(tmdbId=i + 1, mediaType='movie', status=2)) for i in ASKED if i < len(FILMS)]))
+        if p == '/request': i = json.loads(body)['mediaId'] - 1; ASKED.add(i); return self.out(dict(id=i + 1, status=1, media=dict(status=2)), code=201)
+        if p.startswith('/request/'): ASKED.discard(int(p.split('/')[2]) - 1); return self.out(b'', code=204)
+        return self.out({}, code=404)
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8096
 print('ready on', port, flush=True)
+threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 5055), Seerr).serve_forever, daemon=True).start()
 ThreadingHTTPServer(('0.0.0.0', port), H).serve_forever()

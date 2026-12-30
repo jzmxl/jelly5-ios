@@ -631,7 +631,12 @@ void SettingsScreen::draw(double, float dt)
             touch::zone(rr, [this, r] { m_row = r; }, NUVIO_BTN_CROSS, adjustable(r) ? NUVIO_BTN_LEFT : 0);
         const uint32_t fg = kText, fg2 = focus ? kText : kText2;
         const float cy = rr.y + rr.h / 2 + 9;
-        const std::string v = value((Row)r);
+        std::string v = value((Row)r);
+        if (fingers && v.compare(0, 3, "\xE2\x9C\x95") == 0) {   /* "(cross) to test": a tap does it */
+            v.erase(0, v.find_first_not_of(' ', 3));
+            if (!v.empty() && v[0] >= 'a' && v[0] <= 'z')
+                v[0] -= 32;
+        }
         const bool adj = adjustable(r);
         if (tall) {   /* the value under its name, where the two do not fit beside each other */
             const gfx::TextStyle ls{gfx::SemiBold, 25, width - 60}, vs{gfx::Medium, 22, width - 60};

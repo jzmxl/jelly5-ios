@@ -6,6 +6,8 @@
  * title, meta line, glass buttons and focus drop.
  */
 #include "ui/seerr_detail.h"
+#include "platform.h"
+#include <cmath>
 #include "app/spawn.h"
 #include "app/i18n.h"
 #include "app/settings.h"
@@ -273,7 +275,11 @@ Action SeerrDetail::input(uint32_t p)
             activate();
             break;
         }
-        case TrailerButton: {   /* a QR code of the link: the phone plays it */
+        case TrailerButton: {
+            if (touch::on()) {   /* this is the phone */
+                port_open_url(m_detail.trailer_url(s.settings.youtube_url).c_str());
+                break;
+            }   /* a QR code of the link: the phone plays it */
             m_qr_url = m_detail.trailer_url(s.settings.youtube_url);
             m_qr.assign(qrcodegen_BUFFER_LEN_MAX, 0);
             std::vector<uint8_t> tmp(qrcodegen_BUFFER_LEN_MAX);
@@ -296,7 +302,10 @@ void SeerrDetail::draw_qr(float dt)
     if (a <= 0.01f)
         return;
     gfx::fill({0, 0, gfx::W, gfx::H}, alpha(0x99000000u, a));
-    const float w = 700, side = 400, h = 56 + 40 + 40 + 36 + side + 40 + 36 + 70;
+    touch::cover_all();
+    if (m_qr_open)
+        touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CIRCLE, 0);
+    const float w = std::min(700.f, gfx::W - 40), side = 400, h = 56 + 40 + 40 + 36 + side + 40 + 36 + 70;
     const gfx::Rect r{(gfx::W - w) / 2, (gfx::H - h) / 2 + 24 * (1.f - a), w, h};
     glass_panel(r, 28, a);
     float y = r.y + 56 + 34;
@@ -389,11 +398,21 @@ void SeerrDetail::draw(double now, float dt)
     if (m_loaded && (art::failed(backdrop) || !art::get(backdrop, 1920, 1080)) && !m_item.ext.backdrop.empty() &&
         art::get(m_item.ext.backdrop, 1920, 1080))
         backdrop = m_item.ext.backdrop;   /* the full one still on its way: keep showing the row's */
-    if (backdrop.empty() || art::failed(backdrop))
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float top_h = tall ? gfx::W * 0.95f : 0;   /* upright: the picture over the page */
+    if (tall) {
+        const gfx::Rect pic{0, -std::min(m_page.value * 0.5f, 400.f), gfx::W, top_h};
+        if (backdrop.empty() || art::failed(backdrop))
+            draw_title_card(pic, "", m_item.ext.tmdb_id, 0, 0.6f);
+        else
+            art::draw(pic, backdrop, "", 1920, 1080, 0, 1.f, 0);
+        gfx::fill_vgradient({0, pic.y + top_h * 0.4f, gfx::W, top_h * 0.6f + 2}, alpha(kBg, 0.f), kBg);
+        gfx::fill_vgradient({0, 0, gfx::W, 200}, alpha(kBg, 0.6f), alpha(kBg, 0.f));
+    } else if (backdrop.empty() || art::failed(backdrop))
         draw_title_card(full, "", m_item.ext.tmdb_id, 0, 0.6f);   /* its colours, at least */
     else
         art::draw(full, backdrop, "", 1920, 1080, 0, 1.f, 0);
-    if (!gfx::vr_world()) {   /* PS VR2: the backdrop is the world behind; the page floats */
+    if (!tall && !gfx::vr_world()) {   /* PS VR2: the backdrop is the world behind; the page floats */
         gfx::fill_hgradient({0, 0, 576, gfx::H}, alpha(kBg, 0.92f), alpha(kBg, 0.72f));
         gfx::fill_hgradient({576, 0, 538, gfx::H}, alpha(kBg, 0.72f), alpha(kBg, 0.2f));
         gfx::fill_hgradient({1114, 0, 326, gfx::H}, alpha(kBg, 0.2f), alpha(kBg, 0.f));
@@ -409,13 +428,25 @@ void SeerrDetail::draw(double now, float dt)
     gfx::push_opacity(m_content.value);
 
     /* The page scrolls up when the rows under it have the focus. */
-    if (m_page.step(dt, 10.f))
-        m_animating = true;
-    const float off = m_page.value;
-    gfx::text(kPad, 360 - off, name, {gfx::Bold, 84, 1500}, kText);
+    if (fingers) {
+        if (m_finger.step(gfx::canvas(), touch::Axis::Y, m_content_h - gfx::H, dt))
+            m_animating = true;
+        m_page.snap(m_finger.pos);
+    } else {
+        if (m_page.step(dt, 10.f))
+            m_animating = true;
+        m_finger.snap(m_page.value);
+    }
+    const float off = m_page.value, room = gfx::W - 2 * kPad;
+    const float name_y = tall ? top_h - 30 : 360;
+    if (tall) {
+        const gfx::TextStyle ns{gfx::Bold, 54, room, 2, 60};
+        gfx::text(kPad, name_y - off - (gfx::text_width(name, {gfx::Bold, 54}) > room ? 60 : 0), name, ns, kText);
+    } else
+        gfx::text(kPad, 360 - off, name, {gfx::Bold, 84, 1500}, kText);
 
     /* Meta: rating, year, runtime or seasons, genres; then where it stands. */
-    const float my = 440 - off;
+    float my = name_y + (tall ? 52 : 80) - off;
     float x = kPad;
     const gfx::TextStyle meta{gfx::Medium, 24};
     bool first = true;
@@ -460,25 +491,31 @@ void SeerrDetail::draw(double now, float dt)
     {   /* where it stands, always said here (also "not requested") */
         const char *label = seerr_status_label(status, true);
         const gfx::TextStyle ss{gfx::SemiBold, 22};
+        if (tall)
+            my += 42, x = kPad, first = true;
         const float sx = first ? x : x + 24;
         gfx::fill({sx, my - 15, 12, 12}, seerr_status_color(status), 6);
         gfx::text(sx + 22, my, label, ss, kText);
     }
 
     float y = my + 52;
+    int lines = 3;
     if (m_loaded && !m_detail.tagline.empty()) {
-        gfx::text(kPad, y, m_detail.tagline, {gfx::Medium, 26, 900}, 0xe6f5f5f7u);
+        gfx::text(kPad, y, m_detail.tagline, {gfx::Medium, 26, tall ? room : 900}, 0xe6f5f5f7u);
         y += 44;
     }
-    gfx::text(kPad, y, m_loaded ? t.overview : m_item.overview, {gfx::Regular, 26, 860, 3, 37.7f}, kText2);
+    const std::string &about = m_loaded ? t.overview : m_item.overview;
+    if (tall)
+        lines = std::min(6, (int)std::ceil(gfx::text_width(about, {gfx::Regular, 25}) * 1.08f / room));
+    gfx::text(kPad, y, about, {gfx::Regular, tall ? 25.f : 26.f, tall ? room : 860, tall ? std::max(1, lines) : 3, 37.7f}, kText2);
 
     /* Buttons: glass panes, the focus drop over them, then the labels. */
-    const float by = 668 - off;
+    float by = tall ? y + lines * 37.7f + 6 : 668 - off;
     sync_button();
     const std::vector<Button> bs = buttons();
     m_button = std::min(m_button, std::max(0, (int)bs.size() - 1));
     const bool sheet = m_sheet.active() || m_qr_open;
-    if (bs.empty() || sheet || !m_focused || m_row >= 0)
+    if (bs.empty() || sheet || !m_focused || m_row >= 0 || fingers)
         m_drop.hide();
     const gfx::TextStyle st{gfx::Bold, 26};
     auto label_of = [](Button b) -> std::string {
@@ -488,19 +525,24 @@ void SeerrDetail::draw(double now, float dt)
                : b == RetryButton   ? T("Prøv igjen")
                                     : T("Trailer");
     };
+    const float by0 = by;
     for (int pass = 0; pass < 2; pass++) {
         if (pass == 1)
             m_drop.draw(dt, 1.f, &m_animating, 16);
-        float bx = kPad;
+        float bx = kPad, row_y = by0;
         for (size_t i = 0; i < bs.size(); i++) {
             const std::string label = label_of(bs[i]);
             const bool icon = bs[i] == RequestButton;
             const float w = gfx::text_width(label, st) + 80 + (icon ? 34 : 0);
-            const gfx::Rect r{bx, by, w, 76};
+            if (tall && bx > kPad && bx + w > gfx::W - kPad)
+                bx = kPad, row_y += 92;
+            const gfx::Rect r{bx, row_y, w, 76};
+            by = row_y;
             bx += w + 20;
             if (pass == 0) {
                 glass_panel(r, 16, 1.f, false);
-                if ((int)i == m_button && !sheet && m_row < 0)
+                touch::zone(r, [this, i, b = (int)bs[i]] { m_row = -1, m_button = (int)i, m_button_id = b; }, NUVIO_BTN_CROSS, 0);
+                if ((int)i == m_button && !sheet && m_row < 0 && !fingers)
                     m_drop.to(r, (int)bs[i], 0, by);
                 continue;
             }
@@ -518,7 +560,7 @@ void SeerrDetail::draw(double now, float dt)
     float cy = by + (bs.empty() ? 30 : 76 + 46);
     const seerr_service::Snapshot snap = seerr_service::snapshot();
     if (m_cancel_armed) {   /* as removing an account: a red line says what the next press does */
-        gfx::text(kPad, cy, T("Trykk \xE2\x9C\x95 igjen for å trekke tilbake forespørselen"), {gfx::Medium, 22, 1200},
+        gfx::text(kPad, cy, fingers ? T("Trekk tilbake forespørselen") + std::string("?") : std::string(T("Trykk \xE2\x9C\x95 igjen for å trekke tilbake forespørselen")), {gfx::Medium, 22, room},
                   0xffff6b6bu);
         cy += 46;
     }
@@ -537,7 +579,7 @@ void SeerrDetail::draw(double now, float dt)
              (status == (int)seerr::Status::Unknown || status == (int)seerr::Status::Deleted))
         why = tv ? T("Seerr-kontoen din kan ikke be om serier") : T("Seerr-kontoen din kan ikke be om filmer");
     if (!why.empty()) {
-        gfx::text(kPad, cy, why, {gfx::Medium, 22, 1200}, kText3);
+        gfx::text(kPad, cy, why, {gfx::Medium, 22, room}, kText3);
         cy += 46;
     }
     if (m_loaded && !m_detail.cast.empty()) {
@@ -545,7 +587,7 @@ void SeerrDetail::draw(double now, float dt)
         for (size_t i = 0; i < m_detail.cast.size() && i < 4; i++)
             with += (i ? ", " : "") + m_detail.cast[i];
         const float hw = gfx::text(kPad, cy, T("Med:"), {gfx::SemiBold, 21}, kText2);
-        gfx::text(kPad + hw + 8, cy, with, {gfx::Regular, 21, 1100}, kText3);
+        gfx::text(kPad + hw + 8, cy, with, {gfx::Regular, 21, room - hw - 8}, kText3);
         cy += 32;
     }
     if (m_loaded && tv && !m_detail.seasons.empty()) {
@@ -579,31 +621,39 @@ void SeerrDetail::draw(double now, float dt)
     }
     /* "Anbefalt" and "Lignende": posters, as on Seerr's own pages. */
     {
-        const float pw = 210, ph = 315, gap = 32, rowh = 470;
+        const float pw = tall ? 180 : 210, ph = pw * 1.5f, gap = tall ? 20 : 32, rowh = ph + 155;
         float ry = cy + 90;
         const float rows_top = ry + off;   /* unscrolled */
         int shown = 0;
         for (int r = 0; r < 2; r++) {
             if (m_rows[r].empty())
                 continue;
-            if (m_row == r)   /* the focused row's posters under the top third of the screen */
+            if (m_row == r && !fingers)   /* the focused row's posters under the top third of the screen */
                 m_page.to(std::max(0.f, rows_top + shown * rowh - 300));
             shown++;
             gfx::text(kPad, ry, r == 0 ? T("Anbefalt") : T("Mer som dette"), {gfx::Bold, 30}, alpha(0xebffffffu, 1.f));
             const int col = std::min(m_cols[r], (int)m_rows[r].size() - 1);
             const float max_scroll = std::max(0.f, m_rows[r].size() * (pw + gap) - gap - (gfx::W - 2 * kPad));
             m_rscroll[r].to(std::min(max_scroll, std::max(0.f, (col - 1) * (pw + gap))));
+            if (fingers) {
+                if (m_along[r].step({0, ry, gfx::W, ph + 60}, touch::Axis::X, max_scroll, dt))
+                    m_animating = true;
+                m_rscroll[r].snap(m_along[r].pos);
+            } else {
+                m_along[r].snap(m_rscroll[r].value);
+            }
             if (m_rscroll[r].step(dt, 12.f))
                 m_animating = true;
             const float py = ry + 42;
             for (int pass = 0; pass < 2; pass++)   /* the focused poster last, over its neighbours */
                 for (size_t i = 0; i < m_rows[r].size(); i++) {
-                    const bool focus = m_focused && m_row == r && (int)i == col;
+                    const bool focus = m_focused && m_row == r && (int)i == col && !fingers;
                     if (focus != (pass == 1))
                         continue;
                     const float px = kPad + i * (pw + gap) - m_rscroll[r].value;
                     if (px > gfx::W + gfx::margin_x() + 20 || px + pw < -60 - gfx::margin_x())
                         continue;
+                    touch::zone({px, py, pw, ph}, [this, r, i] { m_row = r, m_cols[r] = (int)i; }, NUVIO_BTN_CROSS, 0);
                     Anim &lift = m_lift[std::to_string(r) + "@" + std::to_string(m_rows[r][i].ext.tmdb_id)];
                     lift.to(focus ? 1.f : 0.f);
                     if (lift.step(dt, 14.f))
@@ -612,10 +662,12 @@ void SeerrDetail::draw(double now, float dt)
                 }
             ry += rowh;
         }
-        if (m_row < 0)
+        m_content_h = ry + off + 20;
+        if (m_row < 0 && !fingers)
             m_page.to(0.f);
     }
     gfx::pop_opacity();
+    back_button();
 
     /* How a request went: a note at the top for a few seconds. */
     m_note_a.to(now - m_note_at < 4.0 ? 1.f : 0.f);

@@ -126,6 +126,9 @@ private:
     Anim m_t0;                               /* the guide's left edge, minutes after m_base */
     int64_t m_base = 0;
     Anim m_scroll;                           /* rows scrolled */
+    touch::Scroller m_row_finger, m_time_finger, m_filter_finger, m_rec_finger[2];
+    float m_time_seen = 0;
+    int64_t m_ensured = 0;
     Drop m_drop, m_pill_drop;
     ProgramSheet m_sheet;
     std::string m_note;

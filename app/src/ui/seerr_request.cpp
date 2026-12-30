@@ -16,7 +16,8 @@
 namespace ui {
 namespace {
 
-constexpr float kW = 940, kRowH = 66, kRowGap = 6, kMaxRows = 7;
+#define kW (std::min(940.f, gfx::W - 40))
+constexpr float kRowH = 66, kRowGap = 6, kMaxRows = 7;
 
 std::string season_name(const seerr::Season &s)
 {
@@ -433,7 +434,13 @@ void RequestSheet::draw(float dt, bool *animating)
     const float h = 56 + 46 + 40 + 24 + list_h + (list_rows ? 18 : 0) + notes.size() * 34 + 24 + 76 + 48;
     const float rise = 24 * (1.f - a);
     const gfx::Rect r{(gfx::W - kW) / 2, (gfx::H - h) / 2 + rise, kW, h};
+    const bool tall = gfx::tall(), fingers = touch::on();
     glass_panel(r, 28, a);
+    touch::cover_all();
+    if (m_open) {
+        touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CIRCLE, 0);
+        touch::zone(r, nullptr, 0, 0);
+    }
 
     float y = r.y + 56 + 34;
     char title[256];   /* each language its own quotation marks */
@@ -456,12 +463,19 @@ void RequestSheet::draw(float dt, bool *animating)
         if (fy < m_scroll.target)
             m_scroll.to(fy);
     }
+    if (fingers) {
+        if (m_finger.step({r.x, list_y, r.w, list_h}, touch::Axis::Y, list_rows * (kRowH + kRowGap) - list_h, dt) && animating)
+            *animating = true;
+        m_scroll.snap(m_finger.pos);
+    } else {
+        m_finger.snap(m_scroll.value);
+    }
     if (m_scroll.step(dt, 12.f) && animating)
         *animating = true;
     gfx::push_scissor({r.x, list_y - 4, r.w, list_h + 8});
     const gfx::Rect *drop_on = nullptr;
     gfx::Rect focus_rect{0, 0, 0, 0};
-    if (focus_row >= 0) {
+    if (focus_row >= 0 && !fingers) {
         focus_rect = {r.x + 30, list_y + focus_row * (kRowH + kRowGap) - m_scroll.value, kW - 60, kRowH};
         drop_on = &focus_rect;
     }
@@ -474,7 +488,9 @@ void RequestSheet::draw(float dt, bool *animating)
         const float ry = list_y + i * (kRowH + kRowGap) - m_scroll.value;
         if (ry > list_y + list_h || ry + kRowH < list_y)
             continue;
-        const bool focus = i == m_focus;
+        const bool focus = i == m_focus && !fingers;
+        if (m_open)
+            touch::zone({r.x + 30, ry, kW - 60, kRowH}, [this, i] { m_focus = i; }, NUVIO_BTN_CROSS, NUVIO_BTN_LEFT);
         const float cy = ry + kRowH / 2;
         const gfx::TextStyle ls{focus ? gfx::Bold : gfx::SemiBold, 25};
         const uint32_t fg = focus ? kText : kText2;
@@ -507,7 +523,7 @@ void RequestSheet::draw(float dt, bool *animating)
                 }
             }
             checkbox(lx, cy, on, en, a);
-            gfx::text(lx + 46, cy + 9, label, {ls.weight, ls.size, kW - 380}, alpha(en ? fg : kText3, a));
+            gfx::text(lx + 46, cy + 9, label, {ls.weight, ls.size, tall ? kW - 300 : kW - 380}, alpha(en ? fg : kText3, a));
             gfx::text(rx, cy + 8, right, {gfx::Medium, 22}, alpha(kText3, a), 2);
         } else if (const seerr::Server *s = server()) {
             std::string label, value;
@@ -529,7 +545,7 @@ void RequestSheet::draw(float dt, bool *animating)
                 }
             }
             gfx::text(lx, cy + 9, label, ls, alpha(fg, a));
-            const gfx::TextStyle vs{gfx::Medium, 23, 520};
+            const gfx::TextStyle vs{gfx::Medium, 23, tall ? kW - 340 : 520};
             gfx::text(rx - (focus ? 26 : 0), cy + 8, value, vs, alpha(fg, a), 2);
             if (focus) {
                 gfx::text(rx, cy + 9, "\xE2\x80\xBA", {gfx::Bold, 30}, alpha(fg, a), 2);
@@ -555,7 +571,12 @@ void RequestSheet::draw(float dt, bool *animating)
     const gfx::Rect b0{r.x + 48, y, bw0, 76}, b1{r.x + 48 + bw0 + 20, y, bw1, 76};
     glass_panel(b0, 16, a, false);
     glass_panel(b1, 16, a, false);
-    if (on_buttons) {
+    if (m_open) {
+        const int last = (int)m_rows.size() - 1;
+        touch::zone(b0, [this, last] { m_focus = last, m_button = 0; }, NUVIO_BTN_CROSS, 0);
+        touch::zone(b1, [this, last] { m_focus = last, m_button = 1; }, NUVIO_BTN_CROSS, 0);
+    }
+    if (on_buttons && !fingers) {
         m_drop.to(m_button == 0 ? b0 : b1, 100 + m_button, r.x, r.y);
         m_drop.draw(dt, a, animating, 16);
     }
@@ -565,7 +586,7 @@ void RequestSheet::draw(float dt, bool *animating)
     /* The hints on the right, where the buttons leave room for them. */
     const float hints_w = pad_hint_width(PadButton::Cross, T("Velg"), 26) + 26 * 0.9f +
                           pad_hint_width(PadButton::Circle, T("Lukk"), 26);
-    if (b1.x + b1.w + 32 + hints_w <= r.x + r.w - 48)
+    if (!fingers && b1.x + b1.w + 32 + hints_w <= r.x + r.w - 48)
         draw_pad_hints(r.x + r.w - 48, b0.y + 38, {{PadButton::Cross, T("Velg")}, {PadButton::Circle, T("Lukk")}}, 2, 26,
                        a);
 }

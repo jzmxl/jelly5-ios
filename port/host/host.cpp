@@ -35,6 +35,7 @@ extern "C" {
 const char *port_assets_dir(void) { return std::getenv("JELLY5_ASSETS"); }
 void port_notify(const char *t) { std::printf("NOTE %s\n", t); std::fflush(stdout); }
 void port_keyboard_show(int k, const char *t, const char *i) { g_keys = true; std::printf("KEYBOARD %d '%s' '%s'\n", k, t, i); std::fflush(stdout); }
+void port_open_url(const char *u) { std::printf("OPEN %s\n", u); std::fflush(stdout); }
 void port_keyboard_hide(void) { std::printf("KEYBOARD away\n"); std::fflush(stdout); }
 const char *port_language(void) { const char *l = std::getenv("JELLY5_LANG"); return l ? l : "en-GB"; }
 const char *port_device_id(void) { return "jelly5-host"; }

@@ -38,7 +38,7 @@ void Nav::draw_tall(float a, int active, float dt, bool *animating)
     const gfx::Rect av{W - 36 - 60, ty - 30, 60, 60};
     if (active == Home)
         draw_brand(36, ty + 14, 40, a);
-    if (active == Home || active == Discover || active == LiveTv) {
+    if (active == Home || active == Discover) {
         glass_panel(av, 30, a, false);
         gfx::text(av.x + 30, ty + 10, initial, {gfx::Bold, 28}, alpha(kText, a), 1);
         if (!m_avatar.empty())

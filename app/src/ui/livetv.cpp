@@ -7,6 +7,7 @@
  * its glass panes with the focus drop over them.
  */
 #include "ui/livetv.h"
+#include "platform.h"
 
 #include "app/i18n.h"
 #include "gfx/art.h"
@@ -22,14 +23,14 @@ namespace ui {
 namespace {
 
 /* The guide's geometry (1920 x 1080). */
-constexpr float kFiltersY = 500;             /* the pills */
-constexpr float kRulerY = 612;               /* the times' baseline */
-constexpr float kGridY = 640;                /* the first row */
+#define kFiltersY (gfx::tall() ? top_y() + 6 : 500.f)             /* the pills */
+#define kRulerY (gfx::tall() ? top_y() + 470 : 612.f)               /* the times' baseline */
+#define kGridY (kRulerY + 28)                /* the first row */
 constexpr float kRowH = 84, kCellH = 72;     /* a row, and the cell in it */
-constexpr float kChanW = 232;                /* the channel column */
-#define kGridX (120.f + kChanW + 12) /* where time starts */
-constexpr float kGridR = 1920.f - 120;
-constexpr float kPxPerMin = 10.f;            /* 2 h 24 min across */
+#define kChanW (gfx::tall() ? 150.f : 232.f)                /* the channel column */
+#define kGridX (kPad + kChanW + (gfx::tall() ? 6 : 12)) /* where time starts */
+#define kGridR (gfx::tall() ? gfx::W : 1920.f - 120)
+#define kPxPerMin (gfx::tall() ? 7.f : 10.f)            /* 2 h 24 min across */
 constexpr float kCellR = 12;
 constexpr uint32_t kLive = 0xffff453au;      /* the now line and "DIREKTE" */
 
@@ -180,27 +181,35 @@ void ProgramSheet::draw(jf::Client &c, float dt, bool *animating)
         }
     }
     const bool listed = !m_program.id.empty();
-    const float w = 1080, pic_w = 400, pic_h = 225, row_h = 64;
-    const float head = 64 + pic_h + 40;
-    const float h = head + m_options.size() * (row_h + 6) + 40 + 52;
+    const bool tall = gfx::tall(), fingers = touch::on();
+    const float w = tall ? gfx::W - 40 : 1080, pic_w = tall ? 190 : 400, pic_h = pic_w * 9 / 16, row_h = tall ? 72 : 64;
+    const int lines = m_program.id.empty() || m_program.overview.empty() ? 0
+                      : std::min(5, (int)std::ceil(gfx::text_width(m_program.overview, {gfx::Regular, 22}) * 1.08f / (w - 56)));
+    const float head = tall ? (lines ? 236 + lines * 31 : 180) : 64 + pic_h + 40;
+    const float h = head + m_options.size() * (row_h + 6) + (fingers ? 24 : 40 + 52);
     const float rise = 24 * (1.f - a);
     const gfx::Rect r{(gfx::W - w) / 2, (gfx::H - h) / 2 + rise, w, h};
     glass_panel(r, 28, a);
+    touch::cover_all();
+    if (m_open) {
+        touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CIRCLE, 0);
+        touch::zone(r, nullptr, 0, 0);
+    }
 
     /* The picture (the channel's logo on glass when the programme has none). */
-    const gfx::Rect pic{r.x + 48, r.y + 56, pic_w, pic_h};
+    const gfx::Rect pic{r.x + (tall ? 28 : 48), r.y + (tall ? 36 : 56), pic_w, pic_h};
     const std::string url = listed ? program_art(c, m_program, 640) : std::string();
     if (!url.empty() && !art::failed(url)) {
         art::draw(pic, url, m_program.primary_blurhash, 640, 360, 16, a);
     } else {
         gfx::fill(pic, alpha(0x14ffffffu, a), 16);
-        draw_logo(c, m_channel, {pic.x + 60, pic.y + 40, pic.w - 120, pic.h - 80}, a);
+        draw_logo(c, m_channel, {pic.x + pic.w * 0.15f, pic.y + pic.h * 0.18f, pic.w * 0.7f, pic.h * 0.64f}, a);
     }
-    const float tx = pic.x + pic_w + 36, tw = r.x + w - 48 - tx;
-    float y = r.y + 92;
-    gfx::text(tx, y, listed ? m_program.name : m_channel.name, {gfx::Bold, 34, tw, 2, 42}, alpha(kText, a));
-    if (gfx::text_width(listed ? m_program.name : m_channel.name, {gfx::Bold, 34}) > tw)
-        y += 42;
+    const float tx = pic.x + pic_w + (tall ? 22 : 36), tw = r.x + w - (tall ? 24 : 48) - tx;
+    float y = r.y + (tall ? 66 : 92);
+    gfx::text(tx, y, listed ? m_program.name : m_channel.name, {gfx::Bold, tall ? 28.f : 34.f, tw, 2, tall ? 34.f : 42.f}, alpha(kText, a));
+    if (gfx::text_width(listed ? m_program.name : m_channel.name, {gfx::Bold, tall ? 28.f : 34.f}) > tw)
+        y += tall ? 34 : 42;
     if (listed && !m_program.episode_title.empty()) {
         y += 36;
         gfx::text(tx, y, m_program.episode_title, {gfx::SemiBold, 24, tw}, alpha(kText2, a));
@@ -213,24 +222,36 @@ void ProgramSheet::draw(jf::Client &c, float dt, bool *animating)
         if (!kind.empty())
             meta += " \xC2\xB7 " + kind;
     }
-    gfx::text(tx, y, meta, {gfx::Medium, 22, tw}, alpha(kText2, a));
-    if (listed && !m_program.overview.empty())
-        gfx::text(tx, y + 44, m_program.overview, {gfx::Regular, 22, tw, 3, 31}, alpha(kText3, a));
+    gfx::text(tx, y, meta, {gfx::Medium, tall ? 19.f : 22.f, tw, tall ? 2 : 1, 26}, alpha(kText2, a));
+    if (listed && !m_program.overview.empty()) {
+        if (tall)
+            gfx::text(pic.x, r.y + 210, m_program.overview, {gfx::Regular, 22, w - 56, std::max(1, lines), 31}, alpha(kText3, a));
+        else
+            gfx::text(tx, y + 44, m_program.overview, {gfx::Regular, 22, tw, 3, 31}, alpha(kText3, a));
+    }
     if (listed && (!m_program.timer_id.empty() || !m_program.series_timer_id.empty())) {
         const float ry = pic.y + pic.h - 22;
         rec_mark(pic.x + 18, ry, !m_program.series_timer_id.empty(), a);
     }
 
     y = r.y + head;
-    m_drop.to({r.x + 30, y + m_focus * (row_h + 6), w - 60, row_h}, m_focus, r.x, r.y);
+    if (fingers)
+        m_drop.hide();
+    else
+        m_drop.to({r.x + 30, y + m_focus * (row_h + 6), w - 60, row_h}, m_focus, r.x, r.y);
     m_drop.draw(dt, a, animating, 14);
     for (size_t i = 0; i < m_options.size(); i++) {
-        const bool focus = (int)i == m_focus;
-        marquee_text(r.x + 56, y + 42, labels[i], {focus ? gfx::Bold : gfx::SemiBold, 26, w - 112},
-                     alpha(focus ? kText : kText2, a), focus);
+        const bool focus = (int)i == m_focus && !fingers;
+        if (fingers)
+            draw_glass_placeholder({r.x + 24, y, w - 48, row_h}, 16, a);
+        if (m_open)
+            touch::zone({r.x + 24, y, w - 48, row_h}, [this, i] { m_focus = (int)i; }, NUVIO_BTN_CROSS, 0);
+        marquee_text(r.x + 56, y + row_h / 2 + 10, labels[i], {focus ? gfx::Bold : gfx::SemiBold, 26, w - 112},
+                     alpha(focus || fingers ? kText : kText2, a), focus);
         y += row_h + 6;
     }
-    draw_pad_hints(r.x + 56, r.y + r.h - 52, {{PadButton::Cross, T("Velg")}, {PadButton::Circle, T("Lukk")}}, 0, 26,
+    if (!fingers)
+        draw_pad_hints(r.x + 56, r.y + r.h - 52, {{PadButton::Cross, T("Velg")}, {PadButton::Circle, T("Lukk")}}, 0, 26,
                    a);
 }
 
@@ -587,7 +608,8 @@ Action LiveTv::input(uint32_t p)
     }
     if (m_row != before_row || m_focus_start != before_focus || m_on_channel != before_channel) {
         m_focus_changed = m_now;
-        keep_in_view();
+        if (!touch::on())
+            keep_in_view();
     }
     return action;
 }
@@ -628,22 +650,30 @@ void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::
 
     /* The programme's picture, large on the right, fading into the page. */
     const std::string url = p ? program_art(m_client, *p, 1280) : std::string();
-    const gfx::Rect pic{780, 0, gfx::W - 780, (gfx::W - 780) * 9.f / 16.f};
+    const bool tall = gfx::tall();
+    const float px0 = tall ? 0 : 780;
+    const gfx::Rect pic{px0, tall ? kFiltersY + 60 : 0, gfx::W - px0, (gfx::W - px0) * (tall ? 0.52f : 9.f / 16.f)};
     if (!url.empty() && !art::failed(url)) {
         art::draw(pic, url, p->primary_blurhash, 1280, 720, 0, a * 0.9f, kBg);
-        gfx::fill_hgradient({pic.x, 0, 520, pic.h}, kBg, alpha(kBg, 0.f));
-        gfx::fill_vgradient({pic.x, pic.h - 300, pic.w, 300}, alpha(kBg, 0.f), kBg);
-        gfx::fill_vgradient({pic.x, 0, pic.w, 200}, alpha(kBg, 0.55f), alpha(kBg, 0.f));
+        if (tall) {
+            gfx::fill_vgradient({0, pic.y, pic.w, pic.h + 2}, alpha(kBg, 0.35f), kBg);
+            gfx::fill_vgradient({0, pic.y - 1, pic.w, 90}, kBg, alpha(kBg, 0.f));
+        } else {
+            gfx::fill_hgradient({pic.x, 0, 520, pic.h}, kBg, alpha(kBg, 0.f));
+            gfx::fill_vgradient({pic.x, pic.h - 300, pic.w, 300}, alpha(kBg, 0.f), kBg);
+            gfx::fill_vgradient({pic.x, 0, pic.w, 200}, alpha(kBg, 0.55f), alpha(kBg, 0.f));
+        }
     }
 
     /* The channel: its logo and number. */
-    float y = 196;
+    const float hw = tall ? gfx::W - 2 * kPad : 980;
+    float y = tall ? kFiltersY + 180 : 196;
     float x = kPad;
     const gfx::Rect logo{x, y - 34, 84, 46};
     if (draw_logo(m_client, *ch, logo, a))
         x += 100;
     x += gfx::text(x, y, (ch->channel_number.empty() ? std::string() : ch->channel_number + "  ") + ch->name,
-                   {gfx::SemiBold, 24, 560}, alpha(kText2, a));
+                   {gfx::SemiBold, 24, tall ? 400.f : 560.f}, alpha(kText2, a));
     const bool timed = p && p->start_utc > 0 && p->end_utc > p->start_utc;   /* a recording may say neither */
     const bool airing = timed && p->start_utc <= t && t < p->end_utc;
     if (airing)
@@ -652,18 +682,18 @@ void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::
         gfx::text(x + 18, y, livetv::day_label(p->start_utc), {gfx::SemiBold, 22}, alpha(kText3, a));
 
     /* Title, then what and when. */
-    y += 88;
+    y += tall ? 64 : 88;
     const bool episode = p && p->type == "Episode" && !p->series_name.empty();   /* a recorded episode */
     const std::string title = episode ? p->series_name : p ? p->name : ch->name;
-    gfx::text(kPad, y, title, {gfx::Bold, 56, 980}, alpha(kText, a));
+    gfx::text(kPad, y, title, {gfx::Bold, tall ? 40.f : 56.f, hw}, alpha(kText, a));
     if (!p) {
-        gfx::text(kPad, y + 50, T("Ingen programinformasjon for denne kanalen."), {gfx::Medium, 24, 980},
+        gfx::text(kPad, y + 50, T("Ingen programinformasjon for denne kanalen."), {gfx::Medium, 24, hw},
                   alpha(kText2, a));
         return;
     }
-    y += 50;
+    y += tall ? 40 : 50;
     x = kPad;
-    const gfx::TextStyle meta{gfx::Medium, 24};
+    const gfx::TextStyle meta{gfx::Medium, tall ? 21.f : 24.f};
     auto sep = [&] {   /* a dot between two things (none before the first) */
         if (x <= kPad)
             return;
@@ -680,7 +710,7 @@ void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::
     const std::string &sub = episode ? p->name : p->episode_title;
     if (!sub.empty()) {
         sep();
-        x += gfx::text(x, y, sub, {gfx::Medium, 24, 420}, alpha(kText2, a));
+        x += gfx::text(x, y, sub, {gfx::Medium, tall ? 21.f : 24.f, tall ? 220.f : 420.f}, alpha(kText2, a));
     }
     const std::string kind = livetv::kind_label(*p);
     if (!kind.empty()) {
@@ -717,7 +747,7 @@ void LiveTv::draw_hero_item(const std::string &id, const jf::Item *p, const jf::
         gfx::text(kPad + bw + 18, y + 2, left, {gfx::Medium, 21}, alpha(kText3, a));
     }
     if (!p->overview.empty())
-        gfx::text(kPad, y + 50, p->overview, {gfx::Regular, 24, 980, 2, 34}, alpha(kText2, a));
+        gfx::text(kPad, y + (tall ? 38 : 50), p->overview, {gfx::Regular, tall ? 21.f : 24.f, hw, 2, tall ? 29.f : 34.f}, alpha(kText2, a));
 }
 
 void LiveTv::draw_filters(float dt)
@@ -726,10 +756,25 @@ void LiveTv::draw_filters(float dt)
                                     T("Serier")};
     if (has_recordings())
         labels.push_back(T("Opptak"));
-    pill_bar(kPad - 6, kFiltersY, labels, (int)m_filter, m_focused && m_zone == Zone::Filters, m_pill_drop, dt, 1.f,
-             &m_animating);
+    float fx = 0;
+    if (gfx::tall()) {
+        if (m_filter_finger.step({0, kFiltersY - 8, gfx::W, 92}, touch::Axis::X, pill_bar_width(labels) - (gfx::W - 2 * kPad), dt))
+            m_animating = true;
+        fx = m_filter_finger.pos;
+    }
+    pill_bar(kPad - 6 - fx, kFiltersY, labels, (int)m_filter, m_focused && m_zone == Zone::Filters && !touch::on(), m_pill_drop, dt, 1.f,
+             &m_animating, -fx, 0, 0, [this](int i) {
+                 m_filter = (Filter)i;
+                 rebuild(std::string());
+                 m_row = 0, m_on_channel = false, m_zone = Zone::Guide;
+                 m_anchor = livetv::now();
+                 focus_at(m_anchor);
+                 m_row_finger.snap(0);
+                 m_t0.to((float)(m_guide->from - m_base) / 60.f);
+                 port_redraw();
+             });
     /* What the guide's other buttons do (nothing on screen says it otherwise). */
-    if (m_focused && m_zone == Zone::Guide && m_filter != Recordings && !m_rows.empty())
+    if (m_focused && m_zone == Zone::Guide && m_filter != Recordings && !m_rows.empty() && !touch::on())
         draw_pad_hints(gfx::W - kPad, kFiltersY + 38,
                        {{PadButton::L2, ""}, {PadButton::R2, T("Dag")}, {PadButton::Square, T("Favoritt")},
                         {PadButton::Options, T("Valg")}},
@@ -813,12 +858,14 @@ void LiveTv::draw_recordings(float dt)
     const float cw = 288, ch = 162, gap = 24;
     const char *const titles[2] = {T("Opptak"), T("Planlagte opptak")};
     if (rec_row(0).empty() && rec_row(1).empty()) {
-        gfx::text(gfx::W / 2, 800, T("Ingen opptak ennå."), {gfx::Bold, 30}, kText2, 1);
-        gfx::text(gfx::W / 2, 848, T("Velg et program som kommer i guiden, og trykk \xE2\x9C\x95 for å ta det opp."),
-                  {gfx::Medium, 24, 1400}, kText3, 1);
+        gfx::text(gfx::W / 2, kGridY + 160, T("Ingen opptak ennå."), {gfx::Bold, 30}, kText2, 1);
+        if (!gfx::tall())
+            gfx::text(gfx::W / 2, 848, T("Velg et program som kommer i guiden, og trykk \xE2\x9C\x95 for å ta det opp."),
+                      {gfx::Medium, 24, 1400}, kText3, 1);
         return;
     }
-    float y = 640;
+    float y = kGridY;
+    const bool fingers = touch::on();
     gfx::Rect focus_rect{0, 0, 0, 0};
     int focus_key = -1;
     struct Card {
@@ -837,6 +884,13 @@ void LiveTv::draw_recordings(float dt)
         const int c = m_rec_col[row];
         const float max_scroll = std::max(0.f, items.size() * (cw + gap) - gap - (gfx::W - 2 * kPad));
         m_rec_scroll[row].to(std::min(max_scroll, std::max(0.f, (c - 1) * (cw + gap))));
+        if (fingers) {
+            if (m_rec_finger[row].step({0, top - 40, gfx::W, ch + 60}, touch::Axis::X, max_scroll, dt))
+                m_animating = true;
+            m_rec_scroll[row].snap(m_rec_finger[row].pos);
+        } else {
+            m_rec_finger[row].snap(m_rec_scroll[row].value);
+        }
         if (m_rec_scroll[row].step(dt, 12.f))
             m_animating = true;
         for (size_t i = 0; i < items.size(); i++) {
@@ -844,7 +898,8 @@ void LiveTv::draw_recordings(float dt)
             if (x > gfx::W + gfx::margin_x() + 20 || x + cw < -20 - gfx::margin_x())
                 continue;
             const gfx::Rect r{x, top, cw, ch};
-            const bool focus = m_focused && m_zone == Zone::Guide && row == m_rec_row && (int)i == c &&
+            touch::zone(r, [this, row, i] { m_zone = Zone::Guide, m_rec_row = row, m_rec_col[row] = (int)i; });
+            const bool focus = !fingers && m_focused && m_zone == Zone::Guide && row == m_rec_row && (int)i == c &&
                                !m_sheet.active();
             cards.push_back({r, &items[i], row == 1, focus});
             if (m_focused && m_zone == Zone::Guide && row == m_rec_row && (int)i == c) {
@@ -855,7 +910,7 @@ void LiveTv::draw_recordings(float dt)
         y = top + ch + 36;
     }
     /* The focus: the drop behind the focused card, then the cards and their labels. */
-    if (focus_key >= 0 && !m_sheet.active())
+    if (focus_key >= 0 && !m_sheet.active() && !fingers)
         m_rec_drop.to(focus_rect, focus_key);
     else
         m_rec_drop.hide();
@@ -892,22 +947,54 @@ void LiveTv::draw_guide(float dt)
 
     if (!m_guide->loaded) {
         const std::string msg = m_guide->failed ? T("Fikk ikke kontakt med serveren.") : T("Henter kanalene \xE2\x80\xA6");
-        gfx::text(gfx::W / 2, 820, msg, {gfx::Medium, 28}, kText2, 1);
+        gfx::text(gfx::W / 2, kGridY + 180, msg, {gfx::Medium, 28}, kText2, 1);
         return;
     }
     if (n == 0) {
         const char *msg = m_guide->channels.empty() ? T("Serveren har ingen kanaler.")
                           : m_filter == Favorites   ? T("Ingen favorittkanaler ennå. Trykk \xE2\x96\xA1 på en kanal i guiden.")
                                                     : T("Ingen kanaler sender noe slikt de neste timene.");
-        gfx::text(gfx::W / 2, 820, msg, {gfx::Medium, 28, 1400}, kText2, 1);
+        if (gfx::tall())
+            gfx::text(kPad, kGridY + 160, msg, {gfx::Medium, 26, gfx::W - 2 * kPad, 3, 36}, kText2);
+        else
+            gfx::text(gfx::W / 2, 820, msg, {gfx::Medium, 28, 1400}, kText2, 1);
         return;
     }
 
     /* Scroll: time eases by half hours, rows keep the focused one second from the top. */
-    if (m_t0.step(dt, 10.f))
-        m_animating = true;
-    const int visible = (int)((gfx::H - kGridY) / kRowH);
-    m_scroll.to((float)std::max(0, std::min(m_row - 1, n - visible)));
+    const bool fingers = touch::on();
+    const float foot = gfx::tall() ? bar_top() - 8 : gfx::H;
+    const int visible = (int)((foot - kGridY) / kRowH);
+    if (fingers) {   /* a finger moves the rows, and time along them */
+        const gfx::Rect area{0, kRulerY - 40, gfx::W, foot - kRulerY + 40};
+        const float per = kPxPerMin;
+        if (std::fabs(m_t0.target * per - m_time_seen) > 1.f)   /* moved by a button: to there */
+            m_time_finger.to(m_t0.target * per);
+        const float most = (float)(m_guide->horizon - m_base) / 60.f * per - (kGridR - kGridX);
+        const bool a = m_time_finger.step(area, touch::Axis::X, most, dt);
+        const bool b = m_row_finger.step(area, touch::Axis::Y, n * kRowH - (foot - kGridY) + 10, dt);
+        if (a || b)
+            m_animating = true;
+        if (m_time_finger.goal < 0) {
+            m_t0.snap(std::max(0.f, m_time_finger.pos) / per);
+            m_time_seen = m_t0.target * per;
+        } else {
+            m_t0.value = m_time_finger.pos / per;
+            m_time_seen = m_t0.target * per;
+        }
+        const int64_t left = m_base + (int64_t)std::lround(m_t0.value * 60.f);
+        if (left / 1800 != m_ensured) {
+            m_ensured = left / 1800;
+            livetv::ensure(left - 3600, left + (int64_t)(view_minutes() * 60) + 6 * 3600);
+        }
+        m_scroll.snap(m_row_finger.pos / kRowH);
+    } else {
+        if (m_t0.step(dt, 10.f))
+            m_animating = true;
+        m_time_finger.snap(m_t0.value * kPxPerMin), m_time_seen = m_t0.target * kPxPerMin;
+        m_row_finger.snap(m_scroll.value * kRowH);
+        m_scroll.to((float)std::max(0, std::min(m_row - 1, n - visible)));
+    }
     if (m_scroll.step(dt, 12.f))
         m_animating = true;
     const int64_t t0 = m_base + (int64_t)std::lround(m_t0.value * 60.f);
@@ -917,15 +1004,19 @@ void LiveTv::draw_guide(float dt)
 
     /* The ruler: the day, then every half hour (a time the now pill covers is left out). */
     {   /* the day picker: ‹ I dag › (its chevrons while it has focus) */
-        const bool on = m_focused && m_zone == Zone::Day;
+        const bool on = m_focused && (m_zone == Zone::Day || fingers);
         const gfx::Rect r{kPad - 8, kRulerY - 30, kChanW + 8, 42};
+        if (fingers) {
+            touch::zone({r.x - 20, r.y - 14, r.w / 2 + 20, r.h + 22}, [this] { jump_to_day(view_day() - 1), port_redraw(); }, 0, 0);
+            touch::zone({r.x + r.w / 2, r.y - 14, r.w / 2, r.h + 22}, [this] { jump_to_day(view_day() + 1), port_redraw(); }, 0, 0);
+        }
         if (on)
             m_day_drop.to(r, view_day());
         else
             m_day_drop.hide();
         m_day_drop.draw(dt, 1.f, &m_animating, 21);
         const std::string day = livetv::day_label(day_time());
-        const gfx::TextStyle ds{gfx::Bold, 22, kChanW - 70};
+        const gfx::TextStyle ds{gfx::Bold, gfx::tall() ? 18.f : 22.f, kChanW - (gfx::tall() ? 50 : 70)};
         if (on) {
             const int d = view_day();
             gfx::text(r.x + 16, kRulerY - 2, "\xE2\x80\xB9", {gfx::Bold, 26}, d > 0 ? kText : alpha(kText3, 0.5f));
@@ -955,7 +1046,7 @@ void LiveTv::draw_guide(float dt)
     gfx::pop_scissor();
 
     const float sy = m_scroll.value * kRowH;
-    const gfx::Rect view{kPad - 30, kGridY - 8, kGridR - kPad + 60, gfx::H - kGridY + 8};
+    const gfx::Rect view{kPad - 30, kGridY - 8, kGridR - kPad + 60, foot - kGridY + 8};
     const float more_below = std::max(0.f, (n - visible) * kRowH - sy + 30);
     gfx::push_scissor(view);
     gfx::push_fade_mask(view, edge_fade(sy, 48), edge_fade(more_below, 96));
@@ -977,10 +1068,13 @@ void LiveTv::draw_guide(float dt)
         const float y = kGridY + r * kRowH - sy;
         if (y > gfx::H + 10)
             break;
-        const bool row_focus = m_focused && m_zone == Zone::Guide && r == m_row;
+        const bool row_focus = !fingers && m_focused && m_zone == Zone::Guide && r == m_row;
         /* The channel. */
         const gfx::Rect cr{kPad, y, kChanW, kCellH};
         gfx::fill(cr, row_focus ? 0x1fffffffu : 0x12ffffffu, kCellR);
+        const float vis_top = std::max(y, kGridY - 8), vis_h = std::min(y + kCellH, foot) - vis_top;
+        if (vis_h > 10)
+            touch::zone({kPad, vis_top, kChanW, vis_h}, [this, r] { m_zone = Zone::Guide, m_row = r, m_on_channel = true, m_focus_changed = m_now; });
         drawn.push_back({cr, nullptr, 0, 0, row_focus && m_on_channel, true, &ch, false});
         if (row_focus && m_on_channel) {
             focus_rect = cr;
@@ -994,6 +1088,10 @@ void LiveTv::draw_guide(float dt)
             if (x1 - x0 < 4)
                 continue;
             const gfx::Rect rr{x0, y, x1 - x0, kCellH};
+            if (vis_h > 10)
+                touch::zone({x0, vis_top, x1 - x0, vis_h}, [this, r, at = c.start] {
+                    m_zone = Zone::Guide, m_row = r, m_on_channel = false, m_focus_start = at, m_anchor = at, m_focus_changed = m_now;
+                });
             const bool airing = c.start <= t && t < c.end;
             const bool past = c.end <= t;
             uint32_t fill = c.loading ? 0x05ffffffu : !c.program ? 0x08ffffffu : airing ? 0x1cffffffu : past ? 0x0affffffu : 0x12ffffffu;
@@ -1018,7 +1116,7 @@ void LiveTv::draw_guide(float dt)
     /* Now. */
     const float nx = x_of(t);
     if (nx >= kGridX && nx <= kGridR)
-        gfx::fill({nx - 1, kGridY - 8, 2, gfx::H - kGridY + 8}, alpha(kLive, 0.9f), 1);
+        gfx::fill({nx - 1, kGridY - 8, 2, foot - kGridY + 8}, alpha(kLive, 0.9f), 1);
     gfx::pop_fade_mask();
     gfx::pop_scissor();
     if (nx >= kGridX && nx <= kGridR) {   /* its time on the ruler, on a red pill */
@@ -1031,7 +1129,7 @@ void LiveTv::draw_guide(float dt)
 
     /* The focus: the drop over the panes, then every label crisp on top. */
     gfx::push_scissor(view);
-    if (focus_key >= 0 && m_focused && m_zone == Zone::Guide && !m_sheet.active())
+    if (focus_key >= 0 && !fingers && m_focused && m_zone == Zone::Guide && !m_sheet.active())
         m_drop.to(focus_rect, focus_key, 0, kGridY - sy);
     else
         m_drop.hide();
@@ -1040,11 +1138,12 @@ void LiveTv::draw_guide(float dt)
     for (const Drawn &d : drawn) {
         if (d.channel) {
             const jf::Item &ch = *d.ch;
-            const float lx = d.r.x + 70;
-            gfx::text(d.r.x + 18, d.r.y + 45, ch.channel_number, {gfx::SemiBold, 22, 50},
-                      d.focus ? kText : kText3);
-            if (!draw_logo(m_client, ch, {lx, d.r.y + 10, d.r.w - 70 - 16, d.r.h - 20}, 1.f))
-                marquee_text(lx, d.r.y + 45, ch.name, {gfx::SemiBold, 22, d.r.w - 70 - 16}, d.focus ? kText : kText2,
+            const float in = gfx::tall() ? 14 : 70, lx = d.r.x + in;
+            if (!gfx::tall())
+                gfx::text(d.r.x + 18, d.r.y + 45, ch.channel_number, {gfx::SemiBold, 22, 50},
+                          d.focus ? kText : kText3);
+            if (!draw_logo(m_client, ch, {lx, d.r.y + 10, d.r.w - in - 16, d.r.h - 20}, 1.f))
+                marquee_text(lx, d.r.y + 45, ch.name, {gfx::SemiBold, gfx::tall() ? 18.f : 22.f, d.r.w - in - 16}, d.focus ? kText : kText2,
                              d.focus);
             if (ch.favorite)
                 gfx::text(d.r.x + d.r.w - 12, d.r.y + 24, "\xE2\x99\xA5", {gfx::Bold, 16}, alpha(kLive, 0.9f), 2);
@@ -1153,16 +1252,17 @@ void draw_tuning(const std::string &channel_id, const std::string &fallback_name
     const std::string pic = p ? livetv::picture_url(*p, 1920) : std::string();
     if (const gfx::Texture *tex = pic.empty() ? nullptr : art::get(pic, 1920, 1080))
         gfx::image(full, tex, 0.3f * a, 0, true);
-    gfx::fill_vgradient({0, 0, gfx::W, 378}, alpha(0x4d000000u, a), alpha(0x99000000u, a));
-    gfx::fill_vgradient({0, 378, gfx::W, 378}, alpha(0x99000000u, a), alpha(0xcc000000u, a));
-    gfx::fill_vgradient({0, 756, gfx::W, 324}, alpha(0xcc000000u, a), alpha(0xe6000000u, a));
+    const float third = gfx::H * 0.35f;
+    gfx::fill_vgradient({0, 0, gfx::W, third}, alpha(0x4d000000u, a), alpha(0x99000000u, a));
+    gfx::fill_vgradient({0, third, gfx::W, third}, alpha(0x99000000u, a), alpha(0xcc000000u, a));
+    gfx::fill_vgradient({0, 2 * third, gfx::W, gfx::H - 2 * third}, alpha(0xcc000000u, a), alpha(0xe6000000u, a));
     const float y = gfx::H / 2 - 40;
     if (ch)
         draw_logo_fit(livetv::logo_url(*ch, 400), {gfx::W / 2 - 130, y - 60 - 120, 260, 120}, a);
     const std::string name = ch ? (ch->channel_number.empty() ? "" : ch->channel_number + "  ") + ch->name : fallback_name;
-    gfx::text(gfx::W / 2, y, name, {gfx::SemiBold, 30, 1200}, alpha(kText2, a), 1);
+    gfx::text(gfx::W / 2, y, name, {gfx::SemiBold, 30, std::min(1200.f, gfx::W - 60)}, alpha(kText2, a), 1);
     if (p)
-        gfx::text(gfx::W / 2, y + 56, p->name, {gfx::Bold, 44, 1400}, alpha(kText, a), 1);
+        gfx::text(gfx::W / 2, y + 56, p->name, {gfx::Bold, gfx::tall() ? 32.f : 44.f, std::min(1400.f, gfx::W - 60)}, alpha(kText, a), 1);
 }
 
 void show_tuning(const std::string &channel_id, const std::string &fallback_name)

@@ -417,6 +417,12 @@ void port_keyboard_show(int kind, const char *title, const char *initial)
     NSString *t = text(title), *i = text(initial);
     dispatch_async(dispatch_get_main_queue(), ^{ [s_screen.bar showKind:kind title:t text:i]; });
 }
+void port_open_url(const char *u)
+{
+    NSURL *l = [NSURL URLWithString:text(u)];
+    if ([l.scheme isEqualToString:@"https"] || [l.scheme isEqualToString:@"http"])
+        dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:l options:@{} completionHandler:nil]; });
+}
 void port_keyboard_hide(void) { dispatch_async(dispatch_get_main_queue(), ^{ [s_screen.bar close]; }); }
 const char *port_language(void)
 {

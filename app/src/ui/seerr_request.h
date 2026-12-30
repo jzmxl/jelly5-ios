@@ -81,6 +81,7 @@ private:
     bool m_open = false, m_done = false;
     seerr::RequestResult m_result;
     Anim m_alpha, m_scroll;
+    touch::Scroller m_finger;
     Drop m_drop;
 };
 

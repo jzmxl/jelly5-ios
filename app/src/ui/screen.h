@@ -11,6 +11,7 @@
 #include "gfx/gfx.h"
 #include "jf/jf_client.h"
 #include "ui/anim.h"
+#include "ui/phone.h"
 
 #include <cstdint>
 #include <map>
@@ -19,7 +20,7 @@
 
 namespace ui {
 
-constexpr float kPad = 120;
+#define kPad (::ui::pad())   /* 120 on the TV and sideways; less upright */
 constexpr uint32_t kBg = 0xff07070a;
 constexpr uint32_t kText = 0xfff5f5f7;
 constexpr uint32_t kText2 = 0xadebebf5;
@@ -221,7 +222,8 @@ void vr_room_glow(const std::string &blurhash, float opacity);
  * ox, oy: where the row's group is, for the drop (Drop::to). max_w caps a pill
  * (its label ellipsised). Returns the pane's width. */
 float pill_bar(float x, float y, const std::vector<std::string> &labels, int on, bool focused, Drop &drop, float dt,
-               float opacity, bool *animating, float ox = 0, float oy = 0, float max_w = 0);
+               float opacity, bool *animating, float ox = 0, float oy = 0, float max_w = 0,
+               const std::function<void(int)> &tap = nullptr);
 /* The width pill_bar draws, and where its pill i starts and has its centre (from x). */
 float pill_bar_width(const std::vector<std::string> &labels, float max_w = 0);
 float pill_bar_offset(const std::vector<std::string> &labels, int i, float max_w = 0);

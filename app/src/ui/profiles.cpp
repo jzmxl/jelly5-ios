@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/profiles.h"
+#include "platform.h"
 #include "app/i18n.h"
 
 #include "gfx/art.h"
@@ -173,40 +174,52 @@ void Profiles::draw(double, float dt)
     gfx::vr_world();   /* PS VR2: the page floats */
     const int ns = (int)m_servers.size();
     const bool pills = ns > 0;
-    const float oy = pills ? 40 : 0;   /* room for the pills under the title */
-    gfx::text(gfx::W / 2, pills ? 260 : 330, T("Hvem ser p\xC3\xA5?"), {gfx::Bold, 64}, kText, 1);
+    const bool tall = gfx::tall();
+    const float up = tall ? std::max(-60.f, gfx::H * 0.2f - 260) : 0;   /* upright: by the screen's height */
+    const float oy = (pills ? 40 : 0) + up;   /* room for the pills under the title */
+    if (tall)
+        draw_brand(gfx::W / 2 - brand_width(44) / 2, top_y() + 60, 44);
+    gfx::text(gfx::W / 2, (pills ? 260 : 330) + up, T("Hvem ser p\xC3\xA5?"), {gfx::Bold, 64}, kText, 1);
 
     if (pills) {
         /* The servers as a glass bar (as the library's sources), "+ Server" beside it;
          * the drop on the focused one, faint on the shown one while the users have focus. */
         const std::vector<std::string> names = labels(), add = {T("+ Server")};
-        const float bw = pill_bar_width(names, kPillMax), aw = pill_bar_width(add), gap = 20, py = 320;
-        const float row_w = bw + gap + aw, margin = 160, room = gfx::W - 2 * margin;
+        const float bw = pill_bar_width(names, kPillMax), aw = pill_bar_width(add), gap = 20, py = 320 + up;
+        const float row_w = bw + gap + aw, margin = tall ? 36 : 160, room = gfx::W - 2 * margin;
         const int f = m_in_pills ? m_pill : m_server;   /* more than fit: the row slides, the focused pill mid-screen */
         const float c = f == ns ? bw + gap + aw / 2 : pill_bar_center(names, f, kPillMax);
         const float x0 = row_w <= room ? (gfx::W - row_w) / 2
                                        : margin - row_scroll(m_pill_scroll, row_w, room, c, dt, &m_animating);
         const bool on_add = m_in_pills && m_pill == ns;
         pill_bar(x0, py, names, on_add ? m_server : m_in_pills ? m_pill : m_server, m_in_pills && !on_add,
-                 m_pill_drop, dt, 1.f, &m_animating, x0, 0, kPillMax);
+                 m_pill_drop, dt, 1.f, &m_animating, x0, 0, kPillMax,
+                 [this](int i) { m_pill = i; select(i); m_in_pills = false; port_redraw(); });
         pill_bar(x0 + bw + gap, py, add, on_add ? 0 : -1, true, m_add_drop, dt, 1.f, &m_animating, x0, 0);
+        touch::zone({x0 + bw + gap, py, aw, 76}, [this, ns] { m_in_pills = true, m_pill = ns; }, NUVIO_BTN_CROSS, 0);
     }
 
     const int n = (int)m_list.size() + 1;
     const float d = 220, gap = 64, top = 440 + oy;
     /* Centred; with more than fit, the row scrolls with the focus kept mid-screen. */
-    const float row_w = n * (d + gap) - gap, margin = 160, room = gfx::W - 2 * margin;
+    const int cols = tall ? std::min(2, n) : n;
+    const float row_w = cols * (d + gap) - gap, margin = tall ? 20 : 160, room = gfx::W - 2 * margin;
     float x = row_w <= room ? (gfx::W - row_w) / 2
                             : margin - row_scroll(m_scroll, row_w, room, m_focus * (d + gap) + d / 2, dt, &m_animating);
     /* The focus: the liquid glass drop as a ring round the picture, sliding between them. */
     const float fx = x + m_focus * (d + gap), ring = d * 1.12f + 28;
-    if (m_in_pills)
+    if (m_in_pills || touch::on())
         m_drop.hide();
     else
         m_drop.to({fx + d / 2 - ring / 2, top + d / 2 - ring / 2, ring, ring}, m_focus, x, 0);
     m_drop.draw(dt, 1.f, &m_animating);
+    const float left = x, first = top;
     for (int i = 0; i < n; i++, x += d + gap) {
-        const bool focus = i == m_focus && !m_in_pills;
+        const float top = first + (tall ? (float)(i / 2) * (d + 120) : 0);
+        if (tall)   /* two beside each other; one left over in the middle */
+            x = i % 2 == 0 && i + 1 == n ? (gfx::W - d) / 2 : left + (i % 2) * (d + gap);
+        touch::zone({x, top, d, d + 80}, [this, i] { m_focus = i, m_in_pills = false; }, NUVIO_BTN_CROSS, NUVIO_BTN_TRIANGLE);
+        const bool focus = i == m_focus && !m_in_pills && !touch::on();
         const bool user = i < (int)m_list.size();
         const float lift =
             m_lifts.step(user ? m_list[i].server + "/" + m_list[i].user_id : std::string("+"), focus, dt, &m_animating);
@@ -230,13 +243,20 @@ void Profiles::draw(double, float dt)
         gfx::text(x + d / 2, top + d + 64, name, {gfx::SemiBold, 30, d + 40}, focus ? kText : kText2, 1);
     }
     const bool armed = m_armed >= 0 && m_armed == m_focus && !m_in_pills;
-    gfx::text(gfx::W / 2, 1000,
+    if (touch::on()) {   /* held for a moment: armed; the button takes it away */
+        if (armed)
+            draw_pad_hints(gfx::W / 2, tall ? gfx::H - gfx::safe_bottom() - 70 : 1000, {{PadButton::Triangle, T("Fjern konto")}}, 1);
+        if (art::animating())
+            m_animating = true;
+        return;
+    }
+    gfx::text(gfx::W / 2, tall ? gfx::H - 90 : 1000,
               armed ? T("Trykk \xE2\x96\xB3 igjen for \xC3\xA5 fjerne kontoen fra denne PS5-en") : "",
               {gfx::Medium, 22}, armed ? 0xffff6b6bu : kText3, 1);
     if (!armed && m_in_pills)
-        draw_pad_hints(gfx::W / 2, 992, {{PadButton::Cross, T("Velg")}}, 1);
+        draw_pad_hints(gfx::W / 2, tall ? gfx::H - 90 : 992, {{PadButton::Cross, T("Velg")}}, 1);
     else if (!armed)
-        draw_pad_hints(gfx::W / 2, 992, {{PadButton::Cross, T("Velg")}, {PadButton::Triangle, T("Fjern konto")}}, 1);
+        draw_pad_hints(gfx::W / 2, tall ? gfx::H - 90 : 992, {{PadButton::Cross, T("Velg")}, {PadButton::Triangle, T("Fjern konto")}}, 1);
     if (art::animating())
         m_animating = true;
 }

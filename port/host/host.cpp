@@ -30,10 +30,11 @@ bool write_png(const char *path, const uint8_t *px, int w, int h)
     im.version = PNG_IMAGE_VERSION, im.width = w, im.height = h, im.format = PNG_FORMAT_RGB;
     return png_image_write_to_file(&im, path, 0, flat.data(), 0, nullptr);
 }
+static std::atomic<bool> g_keys{false};
 extern "C" {
 const char *port_assets_dir(void) { return std::getenv("JELLY5_ASSETS"); }
 void port_notify(const char *t) { std::printf("NOTE %s\n", t); std::fflush(stdout); }
-void port_keyboard_show(int k, const char *t, const char *i) { std::printf("KEYBOARD %d '%s' '%s'\n", k, t, i); std::fflush(stdout); }
+void port_keyboard_show(int k, const char *t, const char *i) { g_keys = true; std::printf("KEYBOARD %d '%s' '%s'\n", k, t, i); std::fflush(stdout); }
 void port_keyboard_hide(void) { std::printf("KEYBOARD away\n"); std::fflush(stdout); }
 const char *port_language(void) { const char *l = std::getenv("JELLY5_LANG"); return l ? l : "en-GB"; }
 const char *port_device_id(void) { return "jelly5-host"; }
@@ -82,6 +83,8 @@ int main()
             port_touch(2, x2, y2);
         } else if (c == "text") {
             std::string t; std::getline(in, t); if (!t.empty()) t.erase(0, 1);
+            for (int i = 0; i < 100 && !g_keys; i++) nap(0.05);
+            g_keys = false;
             port_keyboard_text(t.c_str(), 1); port_redraw(); nap(0.1);
         } else if (c == "cancel") port_keyboard_text("", 2);
         else if (c == "bg") port_set_active(0);

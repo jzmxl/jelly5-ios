@@ -86,6 +86,9 @@ private:
 
     void draw_top(float y0, float dt);
     void draw_sections(float dt);
+    void draw_episode_list(float y);
+    float along(Zone z, float target, float y, float h, float length, float dt);
+    float episodes_h() const;
 
     jf::Client &m_client;
     std::shared_ptr<Data> m_data = std::make_shared<Data>();
@@ -108,6 +111,9 @@ private:
     double m_opened = -1;
     Anim m_scroll[ZoneCount];          /* per-row horizontal scroll */
     Lifts m_lifts;
+    touch::Scroller m_finger, m_along[ZoneCount];   /* the page and its rows under a finger */
+    float m_top_h = 1000;              /* upright: how high the part above the sections is */
+    bool m_more = false;               /* upright: the whole overview (tapped) */
     Drop m_btn_drop, m_season_drop;     /* the focus on the buttons and on the seasons */
     bool m_animating = false;
 

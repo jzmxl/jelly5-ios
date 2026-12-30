@@ -23,7 +23,11 @@
 namespace ui {
 namespace {
 
-constexpr float kX = 160, kW = 860;
+#define kX (gfx::tall() ? 36.f : 160.f)
+#define kW (gfx::tall() ? gfx::W - 72 : 860.f)
+
+/* "Fortsett": English says Resume for a film, which is not what this button does. */
+std::string go_on() { return i18n::lang() == i18n::Lang::English ? "Continue" : T("Fortsett"); }
 
 /* Fields and buttons are glass; the focused one gets the drop (Login::m_drop),
  * which is drawn after every pane, so their text waits in s_later until then. */
@@ -34,15 +38,16 @@ std::vector<std::function<void()>> s_later;
 /* key: the control (default: from where it is); ox: where its row is, when the row slides. */
 void focus_on(const gfx::Rect &r, bool focus, int key = -1, float ox = 0)
 {
-    if (focus && s_drop) {
+    if (focus && s_drop && !touch::on()) {
         s_drop->to(r, key >= 0 ? key : (int)(r.x * 7 + r.y), ox, 0);
         s_focused = true;
     }
 }
 
 void field(const gfx::Rect &r, const std::string &label, const std::string &value, const std::string &hint,
-           bool focus, float)
+           bool focus, float, std::function<void()> tap)
 {
+    touch::zone(r, std::move(tap), NUVIO_BTN_CROSS, 0);
     gfx::text(r.x, r.y - 14, label, {gfx::SemiBold, 20}, kText3);
     glass_panel(r, 16, 1.f, false);
     focus_on(r, focus);
@@ -52,8 +57,9 @@ void field(const gfx::Rect &r, const std::string &label, const std::string &valu
     });
 }
 
-void button(const gfx::Rect &r, const std::string &label, bool focus, float, int key = -1, float ox = 0)
+void button(const gfx::Rect &r, const std::string &label, bool focus, float, std::function<void()> tap, int key = -1, float ox = 0)
 {
+    touch::zone(r, std::move(tap), NUVIO_BTN_CROSS, 0);
     glass_panel(r, 16, 1.f, false);
     focus_on(r, focus, key, ox);
     s_later.push_back([=] {
@@ -601,16 +607,27 @@ void Login::draw(double now, float dt)
     s_focused = false;
     s_later.clear();
     /* The brand small in the corner (as the top bar has it): the steps start high. */
-    draw_brand(gfx::W - kPad - brand_width(44), 112, 44);
+    const bool tall = gfx::tall();
+    const float oy = tall ? top_y() - 60 : 0;   /* upright: everything lower, under the clock and the brand */
+    if (tall)
+        draw_brand(kX, top_y() + 44, 44);
+    else
+        draw_brand(gfx::W - kPad - brand_width(44), 112, 44);
+    if (touch::on() && (m_can_cancel || m_step != ServerStep || m_back_to_known) &&
+        !(m_step == QuickConnectStep && !(m_known_server && m_can_cancel)))
+        icon_button(Icon::Back, tall ? gfx::W - 70 : 66, tall ? top_y() + 30 : 66, 68, NUVIO_BTN_CIRCLE);
+    const float title = tall ? 48.f : 64.f;
+    float err_y = 710 + oy;   /* upright: under the buttons */
+    auto to = [this](int f) { return [this, f] { m_focus = f; }; };
 
     auto lift = [&](const std::string &k, bool f) { return m_lifts.step(k, f, dt, &anim); };
     if (m_step == ServerStep) {
-        gfx::text(kX, 230, T("Koble til Jellyfin eller Emby"), {gfx::Bold, 64}, kText);
-        gfx::text(kX, 290, T("Skriv inn adressen til Jellyfin- eller Emby-serveren din, for eksempel 192.168.0.10:8096."),
-                  {gfx::Medium, 28, 1200, 2, 38}, kText2);
-        field({kX, 390, kW, 84}, "SERVER", m_server, T("https://server.no eller 192.168.1.10"), m_focus == 0, lift("srv", m_focus == 0));
-        button({kX, 530, button_w(260, {T("Kobler til \xE2\x80\xA6"), T("Fortsett")}), 76},
-               busy ? T("Kobler til \xE2\x80\xA6") : T("Fortsett"), m_focus == 1, lift("go", m_focus == 1));
+        gfx::text(kX, 230 + oy, T("Koble til Jellyfin eller Emby"), {gfx::Bold, title, kW + 40}, kText);
+        gfx::text(kX, 290 + oy, T("Skriv inn adressen til Jellyfin- eller Emby-serveren din, for eksempel 192.168.0.10:8096."),
+                  {gfx::Medium, 28, tall ? kW : 1200.f, 3, 38}, kText2);
+        field({kX, 390 + oy + (tall ? 70 : 0), kW, 84}, "SERVER", m_server, T("https://server.no eller 192.168.1.10"), m_focus == 0, lift("srv", m_focus == 0), to(0));
+        button({kX, 530 + oy + (tall ? 60 : 0), tall ? kW : button_w(260, {T("Kobler til \xE2\x80\xA6"), go_on()}), 76},
+               busy ? T("Kobler til \xE2\x80\xA6") : go_on(), m_focus == 1, lift("go", m_focus == 1), to(1));
         /* Servers on the network, found by asking (Jellyfin's discovery). */
         scan(now);
         std::vector<jf::FoundServer> found;
@@ -627,7 +644,7 @@ void Login::draw(double now, float dt)
                 m_focus = 2, m_found_col = 0;
         }
         m_found_col = std::min(m_found_col, std::max(0, nf - 1));
-        gfx::text(kX, 690, nf > 0 ? T("FUNNET P\xC3\x85 NETTVERKET") : scanning ? T("S\xC3\x98KER P\xC3\x85 NETTVERKET \xE2\x80\xA6") : "",
+        gfx::text(kX, 690 + oy + (tall ? 80 : 0), nf > 0 ? T("FUNNET P\xC3\x85 NETTVERKET") : scanning ? T("S\xC3\x98KER P\xC3\x85 NETTVERKET \xE2\x80\xA6") : "",
                   {gfx::SemiBold, 20}, kText3);
         /* All of them in a row; more than fit, and it slides with the focus kept in view. */
         std::vector<std::string> labels(nf);
@@ -644,13 +661,14 @@ void Login::draw(double now, float dt)
                                                   at[m_found_col] + w[m_found_col] / 2, dt, &anim)
                                 : kX;
         for (int i = 0; i < nf; i++)
-            button({fx + at[i], 712, w[i], 76}, labels[i], m_focus == 2 && m_found_col == i, 0, 1000 + i, fx - kX);
+            button(tall ? gfx::Rect{kX, 712 + 80 + oy + i * 92, kW, 76} : gfx::Rect{fx + at[i], 712, w[i], 76}, labels[i], m_focus == 2 && m_found_col == i, 0,
+                   [this, i] { m_focus = 2, m_found_col = i; }, 1000 + i, fx - kX);
     } else if (m_step == UserStep) {
-        gfx::text(kX, 230, T("Logg inn"), {gfx::Bold, 64}, kText);
-        gfx::text(kX, 286, server_name + "  \xC2\xB7  " + (kind == jf::Kind::Emby ? "Emby " : "Jellyfin ") + version +
+        gfx::text(kX, 230 + oy, T("Logg inn"), {gfx::Bold, title}, kText);
+        gfx::text(kX, 286 + oy, server_name + "  \xC2\xB7  " + (kind == jf::Kind::Emby ? "Emby " : "Jellyfin ") + version +
                                "  \xC2\xB7  " + m_server,
-                  {gfx::Medium, 24, 1500}, kText3);
-        float y = 340;
+                  {gfx::Medium, 24, tall ? kW : 1500.f}, kText3);
+        float y = 340 + oy;
         const int base = users.empty() ? 0 : 1;
         if (!users.empty()) {
             /* All of them; more than fit, and the row slides with the focus kept in view. */
@@ -676,6 +694,7 @@ void Login::draw(double now, float dt)
                 } else {
                     art::draw(r, url, "", 240, 240, d / 2);
                 }
+                touch::zone({x - 20, y, 160, 180}, [this, i] { m_focus = 0, m_user_col = i; }, NUVIO_BTN_CROSS, 0);
                 gfx::text(x + 60, y + 160, users[i].name, {gfx::SemiBold, 22, 150}, f ? kText : kText2, 1);
                 x += 170;
             }
@@ -683,27 +702,29 @@ void Login::draw(double now, float dt)
         }
         /* (ends at 866 with users: the error line goes under it) */
         const int f = m_focus - base;
-        field({kX, y + 30, kW, 84}, T("BRUKERNAVN"), m_user, T("Brukernavn"), f == 0, lift("user", f == 0));
+        field({kX, y + 30, kW, 84}, T("BRUKERNAVN"), m_user, T("Brukernavn"), f == 0, lift("user", f == 0), to(base));
         field({kX, y + 150, kW, 84}, T("PASSORD"), std::string(m_password.size(), '*'), T("Passord"), f == 1,
-              lift("pass", f == 1));
-        const float by = y + 270;
+              lift("pass", f == 1), to(base + 1));
+        float by = y + 270;
         /* The row's buttons as wide as their labels need, side by side. */
         float bx = kX;
         const float w_in = button_w(240, {T("Logger inn \xE2\x80\xA6"), T("Logg inn")});
-        button({bx, by, w_in, 76}, busy ? T("Logger inn \xE2\x80\xA6") : T("Logg inn"), f == 2, lift("in", f == 2));
+        button({bx, by, tall ? kW : w_in, 76}, busy ? T("Logger inn \xE2\x80\xA6") : T("Logg inn"), f == 2, lift("in", f == 2), to(base + 2));
         bx += w_in + 20;
+        if (tall)
+            bx = kX, by += 96, err_y = by + 120;
         if (m_has_quick_connect) {   /* Emby has no Quick Connect */
             const float w_qc = button_w(330, {T("Bruk Quick Connect")});
-            button({bx, by, w_qc, 76}, T("Bruk Quick Connect"), f == 3, lift("qc", f == 3));
-            bx += w_qc + 20;
+            button({bx, by, tall ? kW * 0.55f : w_qc, 76}, T("Bruk Quick Connect"), f == 3, lift("qc", f == 3), to(base + 3));
+            bx += (tall ? kW * 0.55f : w_qc) + 20;
         }
-        button({bx, by, button_w(250, {T("Annen server")}), 76}, T("Annen server"), f == 4, lift("other", f == 4));
+        button({bx, by, tall ? kX + kW - bx : button_w(250, {T("Annen server")}), 76}, T("Annen server"), f == 4, lift("other", f == 4), to(base + 4));
     } else {
-        gfx::text(kX, 230, "Quick Connect", {gfx::Bold, 64}, kText);
-        gfx::text(kX, 300,
+        gfx::text(kX, 230 + oy, "Quick Connect", {gfx::Bold, title}, kText);
+        gfx::text(kX, 300 + oy,
                   T("Åpne Jellyfin på telefonen eller PC-en, gå til Innstillinger → Quick Connect og skriv inn koden:"),
-                  {gfx::Medium, 30, 1100, 2, 44}, kText2);
-        const gfx::Rect box{kX, 430, 760, 220};
+                  {gfx::Medium, tall ? 26.f : 30.f, tall ? kW : 1100.f, 4, tall ? 38.f : 44.f}, kText2);
+        const gfx::Rect box{kX, 430 + oy + (tall ? 60 : 0), tall ? kW : 760.f, 220};
         glass_panel(box, 32, 1.f, false);   /* the code on glass */
         std::string spaced;
         for (char ch : code)
@@ -711,7 +732,7 @@ void Login::draw(double now, float dt)
         if (code.empty())
             gfx::text(box.x + box.w / 2, box.y + 130, "\xE2\x80\xA6", {gfx::Bold, 80}, kText3, 1);
         else
-            gfx::text(box.x + box.w / 2, box.y + 158, spaced, {gfx::Bold, 120}, kText, 1);
+            gfx::text(box.x + box.w / 2, box.y + 158, spaced, {gfx::Bold, tall ? 104.f : 120.f}, kText, 1);
         /* A QR code for the phone: Jellyfin's own Quick Connect page with this code
          * filled in (jellyfin-web reads ?code=); one tap on Godkjenn there signs in. */
         if (!code.empty()) {
@@ -725,7 +746,7 @@ void Login::draw(double now, float dt)
                 qr_ok = qrcodegen_encodeText(url.c_str(), tmp.data(), qr.data(), qrcodegen_Ecc_MEDIUM,
                                              qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true);
             }
-            if (qr_ok) {
+            if (qr_ok && !tall) {   /* (upright this is the phone that would scan it) */
                 const int n = qrcodegen_getSize(qr.data());
                 const float side = 380, m = side / (float)(n + 8);   /* 4 modules of quiet zone round it */
                 const gfx::Rect panel{gfx::W - kPad - side, 220, side, side};
@@ -741,13 +762,14 @@ void Login::draw(double now, float dt)
                           {gfx::Medium, 20, side + 60}, kText3, 1);
             }
         }
+        const float qy = 690 + oy + (tall ? 80 : 0);
         const float w_other = button_w(250, {T("Annen server")});
         if (m_checking) {   /* until the server answers, the way out is the only button */
-            button({kX, 690, w_other, 76}, T("Annen server"), true, lift("other2", true));
+            button({kX, qy, tall ? kW : w_other, 76}, T("Annen server"), true, lift("other2", true), to(1));
         } else {
             const float w_pw = button_w(560, {T("Logg inn med brukernavn og passord")});
-            button({kX, 690, w_pw, 76}, T("Logg inn med brukernavn og passord"), m_focus == 0, lift("pw", m_focus == 0));
-            button({kX + w_pw + 20, 690, w_other, 76}, T("Annen server"), m_focus == 1, lift("other2", m_focus == 1));
+            button({kX, qy, tall ? kW : w_pw, 76}, T("Logg inn med brukernavn og passord"), m_focus == 0, lift("pw", m_focus == 0), to(0));
+            button({tall ? kX : kX + w_pw + 20, qy + (tall ? 96 : 0), tall ? kW : w_other, 76}, T("Annen server"), m_focus == 1, lift("other2", m_focus == 1), to(1));
         }
     }
     if (!s_focused)
@@ -757,7 +779,7 @@ void Login::draw(double now, float dt)
         f();
     s_later.clear();
     if (!error.empty())
-        gfx::text(kX, 940, error, {gfx::SemiBold, 24, 1600}, 0xffff6b6bu);   /* under every step's last row */
+        gfx::text(kX, tall ? err_y : 940.f, error, {gfx::SemiBold, 24, tall ? kW : 1600.f, 3, 34}, 0xffff6b6bu);   /* under every step's last row */
     (void)now;
 }
 

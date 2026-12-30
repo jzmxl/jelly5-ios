@@ -17,7 +17,7 @@ namespace ui {
 namespace {
 
 constexpr float kCover = 520, kTop = 190;
-constexpr float kListX = kPad + kCover + 90;
+#define kListX (kPad + kCover + 90)
 constexpr float kListTop = 600, kRowH = 66;
 
 std::string duration(int64_t ticks)

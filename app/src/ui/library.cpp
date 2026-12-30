@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/library.h"
+#include "platform.h"
 #include "app/i18n.h"
 #include "app/spawn.h"
 
@@ -23,9 +24,13 @@
 namespace ui {
 namespace {
 
-constexpr int kCols = 6;
-constexpr float kPosterW = 240, kPosterH = 360, kColGap = 48, kRowPitch = 450;
-constexpr float kGridTop = 300;
+/* Six across on the TV layout, three upright. */
+#define kCols (gfx::tall() ? 3 : 6)
+#define kPosterW (gfx::tall() ? 222.f : 240.f)
+#define kPosterH (gfx::tall() ? 333.f : 360.f)
+#define kColGap (gfx::tall() ? 21.f : 48.f)
+#define kRowPitch (gfx::tall() ? 412.f : 450.f)
+#define kGridTop (gfx::tall() ? top_y() + 128 : 300.f)
 constexpr int kPage = 60;
 
 struct Sort {
@@ -546,18 +551,28 @@ void Library::draw_filters(float dt)
     }
     /* One sheet: Sorter etter (pick one, a check on it), then Filter. */
     gfx::fill({0, 0, gfx::W, gfx::H}, alpha(0x99000000u, a));
-    const float w = 760, row_h = 62, gap = 4, head = 56;
+    const float w = std::min(760.f, gfx::W - 48), row_h = 62, gap = 4, head = 56;
     const int rows = kNumSorts + FRowCount;
     const float h = 40 + 2 * head + rows * (row_h + gap) + 90;
-    const gfx::Rect r{(gfx::W - w) / 2, (gfx::H - h) / 2 + 24 * (1.f - a), w, h};
+    const gfx::Rect r{(gfx::W - w) / 2, (gfx::tall() ? gfx::H - gfx::safe_bottom() - 24 - h : (gfx::H - h) / 2) + 24 * (1.f - a), w, h};
+    touch::cover_all();
+    if (m_filter_open) {
+        touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CIRCLE, 0);
+        touch::zone(r, nullptr, 0, 0);
+    }
     glass_panel(r, 28, a);
     auto row_y = [&](int i) { return r.y + 40 + head + i * (row_h + gap) + (i >= kNumSorts ? head : 0); };
     gfx::text(r.x + 60, r.y + 40 + head - 16, T("Sorter etter"), {gfx::Bold, 22}, alpha(kText3, a));
     gfx::text(r.x + 60, row_y(kNumSorts) - 16, T("Filter"), {gfx::Bold, 22}, alpha(kText3, a));
-    m_filter_drop.to({r.x + 30, row_y(m_filter_row), w - 60, row_h}, m_filter_row, r.x, r.y);
+    if (touch::on())
+        m_filter_drop.hide();
+    else
+        m_filter_drop.to({r.x + 30, row_y(m_filter_row), w - 60, row_h}, m_filter_row, r.x, r.y);
     m_filter_drop.draw(dt, a, &m_animating, 16);
     for (int i = 0; i < rows; i++) {
-        const bool focus = i == m_filter_row;
+        const bool focus = i == m_filter_row && !touch::on();
+        if (m_filter_open)
+            touch::zone({r.x + 30, row_y(i), w - 60, row_h}, [this, i] { m_filter_row = i; }, NUVIO_BTN_CROSS, 0);
         const float cy = row_y(i) + row_h / 2 + 9;
         std::string label, value;
         bool check = false;
@@ -590,7 +605,7 @@ void Library::draw_filters(float dt)
         if (!value.empty()) {
             const int fr = i - kNumSorts;
             const bool on = value != T("Av") && value != T("Alle");
-            marquee_text(r.x + w - 60 - (focus && fr >= FGenre ? 30 : 0), cy, value, {gfx::Medium, 23, 330},
+            marquee_text(r.x + w - 60 - (focus && fr >= FGenre ? 30 : 0), cy, value, {gfx::Medium, 23, std::min(330.f, w - 400)},
                          alpha(on ? kText : kText3, a), focus, 2);
             if (focus && (fr == FGenre || fr == FDecade))
                 gfx::text(r.x + w - 56, cy, "\xE2\x80\xBA", {gfx::Bold, 30}, alpha(kText2, a), 2);
@@ -691,7 +706,7 @@ void Library::draw(double now, float dt)
     m_animating = false;
     std::vector<jf::Item> items;
     int total;
-    bool loading;
+    bool loading, jumped = false;
     m_now = now;
     if (m_source_at >= 0) {   /* a library pill rested on long enough: show that library */
         m_animating = true;
@@ -702,6 +717,7 @@ void Library::draw(double now, float dt)
         std::lock_guard<std::mutex> g(m_data->lock);
         if (m_data->jump_to >= 0) {   /* an A-Å jump landed */
             m_index = m_data->jump_to;
+            jumped = true;
             m_in_pills = false;
             m_letter = m_data->jump_letter;
             m_letter_at = now;
@@ -724,24 +740,52 @@ void Library::draw(double now, float dt)
     /* Grid scroll. */
     const int row = m_in_pills ? 0 : m_index / kCols;
     const bool sq = square();
-    const float pitch = sq ? 360.f : kRowPitch, tile_h = sq ? kPosterW : kPosterH;
+    const float pitch = sq ? kPosterW + (gfx::tall() ? 90 : 120) : kRowPitch, tile_h = sq ? kPosterW : kPosterH;
     /* The focused row comes up near the top (whole, with the next row peeking below);
      * the first row stays under the header. */
-    m_scroll.to(row > 0 ? (float)row * pitch - 60.f : 0.f);
-    if (m_scroll.step(dt, 11.f))
-        m_animating = true;
-    m_nav.to(m_scroll.target < 1.f ? 1.f : 0.f);
+    if (touch::on()) {   /* fingers: the grid follows them; what is in view is what is in hand */
+        const int rows = ((int)items.size() + kCols - 1) / kCols;
+        const float room = gfx::H - (gfx::tall() ? gfx::H - bar_top() + 20 : 30.f);
+        if (gfx::tall() != m_was_tall) {   /* turned: the same title stays at the top */
+            m_was_tall = gfx::tall();
+            m_finger.snap(std::max(0.f, (m_index / kCols) * pitch));
+        }
+        if (jumped)
+            m_finger.to((m_index / kCols) * pitch);
+        const float was = m_finger.pos;
+        if (m_finger.step(gfx::canvas(), touch::Axis::Y, kGridTop + rows * pitch - room, dt))
+            m_animating = true;
+        const float moved = m_finger.pos - was;
+        if (m_finger.pos < 40 || moved < -5)
+            m_nav.to(1.f);
+        else if (moved > 3)
+            m_nav.to(0.f);
+        m_scroll.snap(m_finger.pos);
+        if (!jumped && !m_finger.held && m_finger.goal < 0)
+            m_index = std::max(0, std::min((int)items.size() - 1, (int)((m_finger.pos + pitch * 0.5f) / pitch) * kCols));
+        if (total < 0 || (int)((m_finger.pos + 2 * gfx::H) / pitch) * kCols > (int)items.size())
+            load_more();
+        m_in_pills = false;
+    } else {
+        m_scroll.to(row > 0 ? (float)row * pitch - 60.f : 0.f);
+        if (m_scroll.step(dt, 11.f))
+            m_animating = true;
+        m_nav.to(m_scroll.target < 1.f ? 1.f : 0.f);
+        m_finger.snap(m_scroll.value);
+    }
     if (m_nav.step(dt, 10.f))
         m_animating = true;
 
     /* Header: title, count and the sort pills (fade with the nav). */
     const float ha = m_nav.value;
+    const bool tall = gfx::tall();
     if (ha > 0.01f) {
-        const float hy = 220 - (1.f - ha) * 40;
+        const float lead = tall && m_pushed ? 84 : 0;   /* the way back stands before it */
+        const float hy = (tall ? top_y() + 74 : 220) - (1.f - ha) * 40;
         const int ns = m_sources.size() > 1 ? (int)m_sources.size() : 0;
         float tw = 0;
         if (ns == 0) {
-            tw = gfx::text(kPad, hy, m_title, {gfx::Bold, 64}, alpha(kText, ha));
+            tw = gfx::text(kPad + lead, hy, m_title, {gfx::Bold, tall ? 48.f : 64.f, tall ? 430 - lead : 1300.f}, alpha(kText, ha));
         } else {   /* the sources as a glass bar where the title would be, the drop on the picked one */
             std::vector<std::string> labels;
             for (int i = 0; i < ns; i++)
@@ -756,11 +800,11 @@ void Library::draw(double now, float dt)
             std::string sort_state = T(kSorts[m_sort].label);
             if (active_filters() > 0)
                 sort_state += std::string("  \xC2\xB7  ") + TN(active_filters(), "%d filter", "%d filtre");
-            const float right = gfx::W - kPad - 66 - 18 - gfx::text_width(sort_state, {gfx::Medium, 22, 520}) - 40;
+            const float right = gfx::W - kPad - 66 - 18 - (tall ? 0 : gfx::text_width(sort_state, {gfx::Medium, 22, 520}) + 40);
             /* Room for a four-digit title count even while a library loads (the count is not
              * known then), so the bar does not stretch out for that moment. */
             const float count_w =
-                gfx::text_width(TN(std::max(total, 8888), "%d tittel", "%d titler"), {gfx::Medium, 24}) + 20;
+                tall ? 0 : gfx::text_width(TN(std::max(total, 8888), "%d tittel", "%d titler"), {gfx::Medium, 24}) + 20;
             const float x0 = kPad - 6, y0 = hy - 50, full = pill_bar_width(labels);
             const float bar_w = std::min(full, std::max(300.f, right - count_w - x0));
             const float span = full - bar_w;   /* how far the names can slide: 0 when they all fit */
@@ -798,6 +842,8 @@ void Library::draw(double now, float dt)
                 const float px = x0 + li - sx;
                 if (px > x0 + bar_w || px + wi < x0)
                     continue;
+                if (ha > 0.5f)
+                    touch::zone({px, y0, wi, 76}, [this, i] { switch_source(i); port_redraw(); }, 0, 0);
                 gfx::TextStyle ts{gfx::Bold, 30};
                 ts.max_w = wi - 40;
                 marquee_text(px + wi / 2, y0 + 48, labels[i], ts, alpha(i == on ? kText : kText2, ha), here && i == on,
@@ -809,8 +855,8 @@ void Library::draw(double now, float dt)
             }
             tw = bar_w - 2 * 6;   /* the pills' own width, as the title's */
         }
-        if (total >= 0) {
-            gfx::text(kPad + tw + 20, hy, TN(total, "%d tittel", "%d titler"), {gfx::Medium, 24}, alpha(kText3, ha));
+        if (total >= 0 && !(tall && ns > 0)) {
+            gfx::text(kPad + lead + tw + 20, hy, TN(total, "%d tittel", "%d titler"), {gfx::Medium, 24}, alpha(kText3, ha));
         }
         /* Sorting and filters behind one round glass button on the right (an icon:
          * tapering lines), what is in force written small beside it. */
@@ -818,6 +864,8 @@ void Library::draw(double now, float dt)
         const float bd = 66, bx = gfx::W - kPad - bd, by = hy - 44;
         const gfx::Rect btn{bx, by, bd, bd};
         glass_panel(btn, bd / 2, ha, false);
+        if (ha > 0.5f)
+            touch::zone({bx - 14, by - 14, bd + 28, bd + 28}, nullptr, NUVIO_BTN_SQUARE, 0);
         const bool here = m_focused && m_in_pills && m_pill == ns;
         if (here)
             m_sort_drop.to(btn, 0, 0, hy);
@@ -837,19 +885,24 @@ void Library::draw(double now, float dt)
         std::string state = T(kSorts[m_sort].label);
         if (nf > 0)
             state += std::string("  \xC2\xB7  ") + TN(nf, "%d filter", "%d filtre");
-        gfx::text(bx - 18, hy, state, {gfx::Medium, 22, 520}, alpha(here ? kText2 : kText3, ha), 2);
-        {   /* Under the button: A-Å, the letter jump, where it works; Square for sort & filter. */
+        if (!tall)
+            gfx::text(bx - 18, hy, state, {gfx::Medium, 22, 520}, alpha(here ? kText2 : kText3, ha), 2);
+        if (!tall) {   /* Under the button: A-Å, the letter jump, where it works; Square for sort & filter. */
             std::vector<PadHint> hints;
             if (by_name() && !m_in_pills)
                 hints = {{PadButton::L2, ""}, {PadButton::R2, T("Hopp til bokstav")}};
-            hints.push_back({PadButton::Square, T("Sorter etter")});
+            if (!touch::on())   /* (the round button is it) */
+                hints.push_back({PadButton::Square, T("Sorter etter")});
             draw_pad_hints(gfx::W - kPad, hy + 44, hints, 2, 22, ha);
         }
     }
 
     /* The grid, clipped below the header. */
     const float top = kGridTop - m_scroll.value;
-    gfx::push_scissor({0, (kGridTop - 60) * ha, gfx::W, gfx::H});
+    const float edge = tall ? gfx::safe_top() + (kGridTop - 24 - gfx::safe_top()) * ha : (kGridTop - 60) * ha;
+    gfx::push_scissor({0, edge, gfx::W, gfx::H});
+    if (tall)
+        gfx::push_fade_mask({-10, edge, gfx::W + 20, gfx::H - edge + 40}, std::min(40.f, std::max(0.f, m_scroll.value)), 0);
     int focus_i = -1;
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < (int)items.size(); i++) {
@@ -867,6 +920,7 @@ void Library::draw(double now, float dt)
             const float lift = m_lifts.step(items[i].id, f, dt, &m_animating);
             const gfx::Rect tile{kPad + c * (kPosterW + kColGap), y, kPosterW, tile_h};
             draw_poster(m_client, items[i], tile, lift, 1.f);
+            touch::zone({tile.x, tile.y, tile.w, tile.h + 50}, [this, i] { m_index = i, m_in_pills = false; });
             if (f) {
                 const float k = 1.f + 0.1f * lift;
                 m_card = {{tile.x - tile.w * (k - 1) / 2, tile.y - tile.h * (k - 1) / 2, tile.w * k, tile.h * k},
@@ -875,11 +929,13 @@ void Library::draw(double now, float dt)
             }
         }
     }
+    if (tall)
+        gfx::pop_fade_mask();
     gfx::pop_scissor();
     (void)focus_i;
 
     if (items.empty())
-        gfx::text(gfx::W / 2, 560, loading || total < 0 ? T("Henter \xE2\x80\xA6")
+        gfx::text(gfx::W / 2, gfx::tall() ? gfx::H * 0.42f : 560, loading || total < 0 ? T("Henter \xE2\x80\xA6")
                   : active_filters() > 0 ? T("Ingen titler passer filteret") : T("Ingenting her ennå"),
                   {gfx::Medium, 30}, kText2, 1);
     m_menu.draw(dt, &m_animating);

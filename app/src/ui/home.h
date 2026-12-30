@@ -79,6 +79,8 @@ public:
     bool animating() const override { return m_animating; }
     float nav_alpha() const override
     {
+        if (gfx::tall())
+            return m_menu.active() ? 0.f : 1.f;
         if (m_discover)   /* no hero: the bar shows over the first row, fading as the rows move up */
             return std::max(0.f, std::min(1.f, 1.f - m_rows_y.value));
         return m_hero_mode.value * (1.f - m_menu.visibility());
@@ -95,6 +97,8 @@ private:
     void draw_backdrop(float dt);
     void draw_info(const jf::Item &it, float bottom, bool hero, float alpha);
     void draw_rows(float dt);
+    void drag(float top);          /* fingers on the TV layout: rows and cards follow them */
+    void draw_tall(float dt);      /* the phone upright */
     std::string card_url(const jf::Item &it) const;
     /* Does this row show portrait posters (Seerr's tab; the library's rows when
      * Innstillinger asks for them) rather than wide cards? */
@@ -150,6 +154,13 @@ private:
     double m_focus_changed = 0;
 
     ItemMenu m_menu;                    /* Options on a title */
+
+    touch::Scroller m_page;             /* upright: the page, and each row along it */
+    std::vector<touch::Scroller> m_along;
+    int m_hero_was = -1;                /* the title fading out behind the new one */
+    Anim m_hero_mix;
+    bool m_was_tall = false, m_dragging = false;
+    char m_drag_key[2] = {0, 0};
 
 public:
     bool modal() const override { return m_menu.active(); }

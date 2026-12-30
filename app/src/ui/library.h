@@ -117,6 +117,8 @@ private:
     Card m_card;
     bool m_has_card = false;
     ItemMenu m_menu;
+    touch::Scroller m_finger;
+    bool m_was_tall = false;
     std::shared_ptr<Data> m_data = std::make_shared<Data>();
     bool m_warmed = false;              /* the first screen of posters asked for ahead */
     double m_preload_at = -100;         /* the last first-page request preload made */

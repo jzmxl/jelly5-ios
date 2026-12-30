@@ -543,7 +543,8 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
     }
     const bool episode = it.type == "Episode";
     /* Measure from the bottom up so a tall logo never collides with the rows. */
-    const gfx::TextStyle ov{gfx::Regular, 26, 780, hero ? 3 : 2, 37.7f};
+    const float room = gfx::tall() ? gfx::W - 2 * kPad : 1500.f;
+    const gfx::TextStyle ov{gfx::Regular, gfx::tall() ? 25.f : 26.f, std::min(780.f, room), hero ? 3 : 2, 37.7f};
     const gfx::TextStyle meta{gfx::Medium, 24};
     const gfx::TextStyle ep{gfx::Bold, 32};
     const float ov_lines = it.overview.empty() ? 0 : (float)ov.max_lines;
@@ -557,7 +558,7 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
     /* Logo (fading in; nothing until then) or the name in large type: also
      * when the logo could not be had. */
     const std::string logo = m_client.image_url(it.logo_owner, "Logo", it.logo_tag, 800);
-    const float max_lw = hero ? 640.f : 520.f, max_lh = hero ? 200.f : 150.f;
+    const float max_lw = std::min(room, hero ? 640.f : 520.f), max_lh = gfx::tall() ? 170.f : hero ? 200.f : 150.f;
     if (!logo.empty() && !art::failed(logo)) {
         if (const gfx::Texture *t = art::get(logo, 800, 800)) {
             const float iw = (float)gfx::texture_width(t), ih = (float)gfx::texture_height(t);
@@ -566,7 +567,7 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
         }
     } else {
         const std::string name = episode ? it.series_name : it.name;
-        gfx::text(kPad, title_bottom - 14, name, {gfx::Bold, hero ? 84.f : 72.f, 1500}, alpha(kText, a));
+        gfx::text(kPad, title_bottom - 14, name, {gfx::Bold, gfx::tall() ? 60.f : hero ? 84.f : 72.f, room}, alpha(kText, a));
     }
     if (episode) {
         char line[256];
@@ -603,7 +604,9 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
         std::string g = it.genres[0];
         if (it.genres.size() > 1)
             g += " \xC2\xB7 " + it.genres[1];
-        x += gfx::text(x, meta_y, g, meta, alpha(kText2, a));
+        gfx::TextStyle gs = meta;
+        gs.max_w = std::max(40.f, kPad + room - x - (it.official_rating.empty() ? 0 : 90));
+        x += gfx::text(x, meta_y, g, gs, alpha(kText2, a));
     }
     if (it.external()) {   /* where a Seerr title stands, always said (also "not requested") */
         const float sx = x > kPad ? x + 24 : x;
@@ -630,7 +633,8 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
         const float by = bottom - 76;
         const bool resume = it.position_ticks > 0;
         const gfx::TextStyle bt{gfx::Bold, 26};
-        if (m_row >= 0 || !m_focused)
+        const bool lit = m_focused && !touch::on();
+        if (m_row >= 0 || !lit)
             m_hero_drop.hide();
         for (int pass = 0; pass < 2; pass++) {
             if (pass == 1)
@@ -639,11 +643,13 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
             for (int b = 0; b < 2; b++) {
                 const std::string label = b == 0 ? (resume ? T("Fortsett") : T("Spill av")) : T("Mer info");
                 const float bw = gfx::text_width(label, bt) + 80 + 34;
-                const bool focused = m_focused && m_row < 0 && m_hero_button == b;
+                const bool focused = lit && m_row < 0 && m_hero_button == b;
                 const gfx::Rect r{bx, by, bw, 76};
                 bx += bw + 20;
                 if (pass == 0) {
                     glass_panel(r, 16, a, false);
+                    if (a > 0.5f)
+                        touch::zone(r, [this, b] { m_row = -1, m_hero_button = b; });
                     if (focused)
                         m_hero_drop.to(r, b, 0, by);
                     continue;
@@ -667,13 +673,16 @@ void Home::draw_info(const jf::Item &it, float bottom, bool hero, float a)
 void Home::draw_rows(float dt)
 {
     /* Vertical: the focused row slides to a fixed line; rows above fade away. */
-    m_rows_y.to((float)std::max(m_row, 0));
+    if (!m_dragging)
+        m_rows_y.to((float)std::max(m_row, 0));
     if (m_rows_y.step(dt, 11.f))
         m_animating = true;
-    m_hero_mode.to(m_row < 0 ? 1.f : 0.f);
+    if (!m_dragging)
+        m_hero_mode.to(m_row < 0 ? 1.f : 0.f);
     if (m_hero_mode.step(dt, 10.f))
         m_animating = true;
     const float top = kRowsTopFocus + (kRowsTopHero - kRowsTopFocus) * m_hero_mode.value;
+    drag(top);
 
     /* Seerr's tab shows posters, as Seerr does: the backdrop is the background
      * only, never the card as well (Seerr has one of each per title). The library's
@@ -722,7 +731,26 @@ void Home::draw_rows(float dt)
         const int coming = continues(row) && (m_discover || (int)r == m_row) ? 3 : 0;
         const float max_scroll = std::max(   /* (the room stays as focus leaves: the row does not shift) */
             0.f, (float)(row.items.size() + (continues(row) ? 2 : 0)) * (cw + kCardGap) - kCardGap - (gfx::W - 2 * kPad));
-        m_scroll[r].to(std::min(max_scroll, (float)col * (cw + kCardGap)));
+        {   /* a finger along the row: the cards follow it, then settle on one */
+            float d = 0, v = 0;
+            const float unit = cw + kCardGap;
+            const touch::Pan p = touch::pan(&m_scroll[r], {-gfx::margin_x(), ry, gfx::W + 2 * gfx::margin_x(), ch + 90},
+                                            touch::Axis::X, &d, &v);
+            if (p != touch::None) {
+                const bool past = m_scroll[r].value < 0 || m_scroll[r].value > max_scroll;
+                m_scroll[r].snap(m_scroll[r].value - d * (past ? 0.4f : 1.f));
+                const float aim = p == touch::Released ? m_scroll[r].value - v * 0.28f : m_scroll[r].value;
+                const int c = std::max(0, std::min((int)row.items.size() - 1, (int)std::lround(std::min(aim, max_scroll) / unit)));
+                if (c != m_cols[r]) {
+                    m_cols[r] = c;
+                    if ((int)r == m_row)
+                        m_focus_changed = m_now;
+                }
+                m_animating = true;
+            }
+            if (p != touch::Dragging)
+                m_scroll[r].to(std::min(max_scroll, (float)m_cols[r] * unit));
+        }
         if (m_scroll[r].step(dt, 12.f))
             m_animating = true;
 
@@ -738,6 +766,8 @@ void Home::draw_rows(float dt)
             if (cx > gfx::W + gfx::margin_x() + 20 || cx + cw < -gfx::margin_x() - 60)
                 continue;
             const jf::Item &it = row.items[i];
+            if (a > 0.5f)
+                touch::zone({cx, cy, cw, ch}, [this, r, i] { m_row = (int)r, m_cols[r] = (int)i, m_focus_changed = m_now; });
             const bool focused = m_focused && (int)r == m_row && (int)i == col;
             if (focused) {
                 focus_i = (int)i;
@@ -819,11 +849,222 @@ void Home::draw_rows(float dt)
     }
 }
 
+/* Up and down on the TV layout: one line from the hero (-1) through the rows. */
+void Home::drag(float)
+{
+    float d = 0, v = 0;
+    const touch::Pan p = touch::pan(&m_drag_key[0], gfx::canvas(), touch::Axis::Y, &d, &v);
+    if (p == touch::None) {
+        m_dragging = false;
+        return;
+    }
+    const int n = (int)m_model.rows.size();
+    const float first = m_model.hero.empty() ? 0.f : -1.f;
+    float at = m_rows_y.value - m_hero_mode.value;
+    const bool past = at < first || at > n - 1;
+    at -= d / kRowH * (past ? 0.35f : 1.f);
+    at = std::max(first - 0.3f, std::min((float)n - 0.7f, at));
+    m_hero_mode.snap(at < 0 ? std::min(1.f, -at) : 0.f);
+    m_rows_y.snap(std::max(0.f, at));
+    m_dragging = p == touch::Dragging;
+    const float aim = p == touch::Released ? at - v * 0.22f / kRowH : at;
+    const int row = (int)std::lround(std::max(first, std::min((float)n - 1, aim)));
+    if (row != m_row) {
+        m_row = row;
+        m_focus_changed = m_now;
+        m_hero_since = m_now;
+    }
+    m_animating = true;
+}
+
+/* The phone upright: the featured title over its picture, the rows under it on one
+ * page the finger moves, every card with its name. */
+void Home::draw_tall(float dt)
+{
+    const float W = gfx::W, H = gfx::H;
+    const bool has_hero = !m_model.hero.empty();
+    const float hero_h = has_hero ? std::min(H * 0.62f, 1080.f) : top_y() + 110;
+    const size_t n = m_model.rows.size();
+    m_along.resize(n);
+    const float wide_w = 340, wide_h = 191, post_w = 204, post_h = 306, gap = 20;
+    auto row_h = [&](bool poster) { return 58 + (poster ? post_h : wide_h) + 96; };
+
+    if (!m_was_tall) {   /* turned upright: the row that was in hand is in view */
+        m_was_tall = true;
+        float y = hero_h;
+        for (size_t r = 0; r < n; r++) {
+            if ((int)r < (int)m_cols.size())
+                m_along[r].snap(std::max(0, m_cols[r]) * ((posters(m_model.rows[r]) ? post_w : wide_w) + gap));
+            if ((int)r < m_row)
+                y += row_h(posters(m_model.rows[r]));
+        }
+        m_page.snap(m_row < 0 ? 0 : std::max(0.f, y - H * 0.3f));
+    }
+    float total = hero_h;
+    for (const HomeRow &row : m_model.rows)
+        total += row_h(posters(row));
+    total += H - bar_top() + 30;
+    if (m_page.step({0, 0, W, H}, touch::Axis::Y, total - H, dt))
+        m_animating = true;
+    const float py = m_page.pos;
+
+    gfx::fill({0, 0, W, H}, kBg);
+    if (has_hero) {
+        const int nh = (int)m_model.hero.size();
+        m_hero %= nh;
+        float d = 0, v = 0;   /* a swipe across it: the next one */
+        if (touch::pan(&m_drag_key[1], {0, -py, W, hero_h - 40}, touch::Axis::X, &d, &v) == touch::Released &&
+            std::fabs(v) > 250 && nh > 1) {
+            m_hero = (m_hero + (v < 0 ? 1 : nh - 1)) % nh;
+            m_hero_since = m_now;
+        }
+        /* The new title comes over the old one once its picture is here. */
+        if (m_hero_was < 0 || m_hero_was >= nh)
+            m_hero_was = m_hero, m_hero_mix.snap(1.f);
+        const jf::Item &it = m_model.hero[m_hero], &was = m_model.hero[m_hero_was];
+        const std::string url = backdrop_url(it);
+        const gfx::Texture *t = art::get(url, 1920, 1080);
+        if (m_hero == m_hero_was) {
+            m_hero_mix.snap(0.f);
+        } else if (t || art::failed(url)) {
+            m_hero_mix.to(1.f);
+            if (m_hero_mix.step(dt, 7.f))
+                m_animating = true;
+            else
+                m_hero_was = m_hero, m_hero_mix.snap(0.f);
+        }
+        const float stretch = std::max(0.f, -py);   /* pulled down: the picture grows */
+        const gfx::Rect pic{-stretch * 0.4f, -py - stretch, W + stretch * 0.8f, hero_h + stretch};
+        if (pic.y + pic.h > 0) {
+            const float in = m_hero == m_hero_was ? 0.f : smoothstep(m_hero_mix.value);
+            if (const gfx::Texture *b = art::blurhash(was.backdrop_blurhash))
+                gfx::image(pic, b, 1.f, 0, true);
+            const std::string old = backdrop_url(was);
+            if (const gfx::Texture *o = art::get(old, 1920, 1080))
+                gfx::image(pic, o, art::fade(old), 0, true);
+            if (t && in > 0)
+                gfx::image(pic, t, in, 0, true);
+            gfx::fill_vgradient({0, pic.y, W, 260}, 0xb3000000u, 0x00000000u);
+            const float mid = pic.y + pic.h * 0.42f, end = pic.y + pic.h;
+            gfx::fill_vgradient({0, mid, W, (end - mid) * 0.62f}, alpha(kBg, 0.f), alpha(kBg, 0.86f));
+            gfx::fill_vgradient({0, mid + (end - mid) * 0.62f, W, (end - mid) * 0.38f + 1}, alpha(kBg, 0.86f), kBg);
+            const int row = m_row;
+            m_row = -1;   /* (the info is the hero's) */
+            draw_info(was, hero_h - py - 74, true, std::max(0.f, 1.f - 2.f * in));
+            draw_info(it, hero_h - py - 74, true, m_hero == m_hero_was ? 0.f : std::max(0.f, 2.f * in - 1.f));
+            m_row = row;
+            for (int i = 0; i < nh && nh > 1; i++) {   /* which of them */
+                const float w = i == m_hero ? 26.f : 9.f, x0 = W / 2 - (nh * 19 + 17) / 2.f;
+                gfx::fill({x0 + i * 19 + (i > m_hero ? 17 : 0), hero_h - py - 40, w, 9}, i == m_hero ? 0xe6ffffffu : 0x4dffffffu, 4.5f);
+            }
+        }
+    }
+
+    float y = hero_h - py;
+    for (size_t r = 0; r < n; r++) {
+        const HomeRow &row = m_model.rows[r];
+        const bool poster = posters(row);
+        const float cw = poster ? post_w : wide_w, ch = poster ? post_h : wide_h, h = row_h(poster);
+        if (y > H + 40) {
+            if (y < H + 700)
+                for (size_t i = 0; i < row.items.size() && i < 4; i++)
+                    prefetch_card(row.items[i], poster);
+            break;
+        }
+        if (y + h < 0) {
+            y += h;
+            continue;
+        }
+        gfx::text(kPad, y + 34, row.title, {gfx::Bold, 30, W - 2 * kPad}, 0xebffffffu);
+        const int coming = continues(row) ? 2 : 0;
+        const float len = (row.items.size() + coming) * (cw + gap) - gap + 2 * kPad;
+        touch::Scroller &sc = m_along[r];
+        if (sc.step({0, y, W, h}, touch::Axis::X, len - W, dt))
+            m_animating = true;
+        if (sc.held || std::fabs(sc.vel) > 0) {   /* near its end more of it is asked for (wants_more) */
+            m_row = (int)r;
+            m_cols[r] = std::max(0, std::min((int)row.items.size() - 1, (int)((sc.pos + W) / (cw + gap))));
+        }
+        const float cy = y + 58;
+        int ahead = 0;
+        for (size_t i = 0; i < row.items.size(); i++) {
+            const float cx = kPad + i * (cw + gap) - sc.pos;
+            if (cx + cw < -10)
+                continue;
+            const jf::Item &it = row.items[i];
+            if (cx > W) {
+                if (ahead++ > 2)
+                    break;
+                prefetch_card(it, poster);
+                continue;
+            }
+            touch::zone({cx, cy, cw, ch + 60}, [this, r, i] { m_row = (int)r, m_cols[r] = (int)i; });
+            if (poster) {
+                draw_poster(m_client, it, {cx, cy, cw, ch}, 0, 1.f);
+                continue;
+            }
+            const gfx::Rect cr{cx, cy, cw, ch};
+            draw_card_art(it, cr, kCardR, 1.f);
+            if (it.played_percent > 0 && it.played_percent < 100) {
+                gfx::fill({cx + 14, cy + ch - 18, cw - 28, 6}, 0x47ffffffu, 3);
+                gfx::fill({cx + 14, cy + ch - 18, (cw - 28) * (float)(it.played_percent / 100), 6}, 0xffffffffu, 3);
+            }
+            std::string name = it.name, sub;
+            if (it.type == "Episode") {
+                char b[256];
+                std::snprintf(b, sizeof b, "S%d:E%d \xC2\xB7 %s", it.parent_index, it.index, it.name.c_str());
+                name = it.series_name, sub = b;
+            } else if (it.type == "TvChannel") {
+                if (const jf::Item *p = it.now_on())
+                    name = p->name, sub = it.name;
+            } else if (it.type == "Movie" || it.type == "Series") {
+                sub = it.year ? std::to_string(it.year) : "";
+            } else if (it.type == "MusicAlbum") {
+                sub = it.album_artist;
+            }
+            gfx::text(cx, cy + ch + 33, name, {gfx::SemiBold, 22, cw}, kText);
+            if (!sub.empty())
+                gfx::text(cx, cy + ch + 60, sub, {gfx::Medium, 19, cw}, kText2);
+        }
+        for (int i = 0; i < coming; i++) {
+            const float cx = kPad + (row.items.size() + i) * (cw + gap) - sc.pos;
+            if (cx < W && cx + cw > 0)
+                draw_glass_placeholder({cx, cy, cw, ch}, kCardR, 1.f);
+        }
+        y += h;
+    }
+    /* What scrolls up goes under the brand and the clock. */
+    const float under = std::min(1.f, std::max(0.f, (py - hero_h * 0.45f) / 160.f)), edge = top_y() + 82;
+    gfx::fill({0, 0, W, edge}, alpha(kBg, 0.95f * under));
+    gfx::fill_vgradient({0, edge, W, 44}, alpha(kBg, 0.95f * under), alpha(kBg, 0.f));
+}
+
 void Home::draw(double now, float dt)
 {
     m_now = now;
     m_dt = dt;
     m_animating = false;
+    if (gfx::tall()) {
+        if (m_page.held || m_menu.active())
+            m_hero_since = now;
+        else if (m_model.hero.size() > 1 && m_page.pos < 300 && now - m_hero_since > 10.0) {
+            m_hero = (m_hero + 1) % (int)m_model.hero.size();
+            m_hero_since = now;
+        }
+        draw_tall(dt);
+        m_menu.draw(dt, &m_animating);
+        if (art::animating())
+            m_animating = true;
+        return;
+    }
+    if (m_was_tall) {   /* turned sideways: the row at the top of the page is the one in hand */
+        m_was_tall = false;
+        if (m_page.pos < 300)
+            m_row = m_model.hero.empty() ? 0 : -1;
+        m_hero_mode.snap(m_row < 0 ? 1.f : 0.f);
+        m_rows_y.snap((float)std::max(m_row, 0));
+        m_focus_changed = now;
+    }
 
     /* The hero rotates every 10 s while it has focus (not under Options, which acts on it).
      * Restarted here, at this frame's time: m_now is the last frame's, which may be long ago. */

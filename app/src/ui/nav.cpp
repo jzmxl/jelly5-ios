@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/nav.h"
+#include "platform.h"
 #include "app/i18n.h"
 
 #include "gfx/art.h"
@@ -23,10 +24,59 @@ const char *tab_label(int tab)
     return tab >= 0 && tab < Nav::Count ? kLabels[tab] : "";
 }
 
+std::function<void()> Nav::tap(int tab)
+{
+    return [this, tab] { m_tap = tab; port_redraw(); };
+}
+
+/* The phone upright: the tabs as a bar of glass at the thumb, the brand and the
+ * viewer at the top. */
+void Nav::draw_tall(float a, int active, float dt, bool *animating)
+{
+    const float W = gfx::W, ty = top_y() + 30;
+    const std::string initial = m_user.empty() ? "?" : first_letter(m_user);
+    const gfx::Rect av{W - 36 - 60, ty - 30, 60, 60};
+    if (active == Home)
+        draw_brand(36, ty + 14, 40, a);
+    if (active == Home || active == Discover || active == LiveTv) {
+        glass_panel(av, 30, a, false);
+        gfx::text(av.x + 30, ty + 10, initial, {gfx::Bold, 28}, alpha(kText, a), 1);
+        if (!m_avatar.empty())
+            art::draw(av, m_avatar, "", 440, 440, 30, a, 0);
+        touch::zone({av.x - 16, av.y - 16, 92, 92}, tap(Settings), 0, 0);
+    }
+    const int n = (int)m_tabs.size();
+    const gfx::Rect bar{28, bar_top(), W - 56, kTabBarH};
+    glass_panel(bar, kTabBarH / 2, a, false);
+    touch::zone(bar, nullptr, 0, 0);   /* nothing under the glass is touched through it */
+    const float w = (bar.w - 16) / std::max(1, n);
+    for (int i = 0; i < n; i++)
+        if (m_tabs[i] == active)
+            m_drop.to({bar.x + 8 + i * w + 2, bar.y + 8, w - 4, kTabBarH - 16}, active, 0, 0);
+    if (active == Settings)
+        m_drop.hide();
+    m_drop.set_damping(30.f);
+    m_drop.draw(dt, a * 0.8f, animating);
+    static const Icon kIcons[] = {Icon::Home, Icon::Film, Icon::Tv, Icon::Music, Icon::Live, Icon::Discover, Icon::Search, Icon::User};
+    for (int i = 0; i < n; i++) {
+        const float cx = bar.x + 8 + (i + 0.5f) * w;
+        const bool on = m_tabs[i] == active;
+        draw_icon(kIcons[m_tabs[i]], cx, bar.y + 34, 40, a * (on ? 1.f : 0.68f));
+        gfx::text(cx, bar.y + 74, tab_label(m_tabs[i]), {gfx::SemiBold, 17, w - 4}, alpha(on ? kText : kText2, a), 1);
+        touch::zone({bar.x + 8 + i * w, bar.y, w, bar.h}, tap(m_tabs[i]), 0, 0);
+    }
+}
+
 void Nav::draw(float a, int active, int focus, float dt, bool *animating)
 {
     if (a <= 0.01f)
         return;
+    if (gfx::tall()) {
+        draw_tall(a, active, dt, animating);
+        return;
+    }
+    if (touch::on() && a > 0.5f)
+        touch::zone({gfx::W - kPad - 160, 20, 180, 92}, tap(Settings), 0, 0);
     const float slide = (1.f - a) * -60.f;
     const float cy = 66 + slide;
 
@@ -53,6 +103,8 @@ void Nav::draw(float a, int active, int focus, float dt, bool *animating)
             m_focus_x.to(r.x);
             m_focus_w.to(r.w);
         }
+        if (a > 0.5f)
+            touch::zone({x, cy - 40, widths[i] + 6, 80}, tap(m_tabs[i]), 0, 0);
         x += widths[i] + 6;
     }
     /* The labels first: the focus drop is a lens over them and magnifies its own. */

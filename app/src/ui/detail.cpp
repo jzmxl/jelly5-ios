@@ -6,6 +6,8 @@
  * .card.ep, .card.cast).
  */
 #include "ui/detail.h"
+#include "platform.h"
+#include "ui_text.h"
 #include "app/spawn.h"
 #include "jelly5_playback.h"
 #include "app/i18n.h"
@@ -31,10 +33,18 @@ namespace ui {
 namespace {
 
 constexpr float kTopH = 880;                    /* the info block before the sections */
-constexpr float kEpW = 480, kEpH = 270, kEpGap = 32;
-constexpr float kCastD = 170, kCastGap = 32;
-constexpr float kSimW = 400, kSimH = 225, kSimGap = 32;
-constexpr float kSeasonsH = 84, kEpisodesH = 470, kExtrasH = 340, kCastH = 330, kSimilarH = 340;
+#define kEpW (gfx::tall() ? 268.f : 480.f)     /* upright the episodes are a list: the still, then its words */
+#define kEpH (gfx::tall() ? 151.f : 270.f)
+constexpr float kEpGap = 32, kEpRow = 185;
+#define kCastD (gfx::tall() ? 150.f : 170.f)
+#define kCastGap (gfx::tall() ? 24.f : 32.f)
+#define kSimW (gfx::tall() ? 340.f : 400.f)
+#define kSimH (gfx::tall() ? 191.f : 225.f)
+#define kSimGap (gfx::tall() ? 20.f : 32.f)
+constexpr float kSeasonsH = 84, kEpisodesH = 470;
+#define kExtrasH (gfx::tall() ? 325.f : 340.f)
+#define kCastH (gfx::tall() ? 315.f : 330.f)
+#define kSimilarH (gfx::tall() ? 325.f : 340.f)
 
 std::string runtime_label(int64_t ticks)
 {
@@ -425,13 +435,13 @@ void Detail::sync_button()
 
 float Detail::zone_top(Zone z) const
 {
-    float y = kTopH;
+    float y = gfx::tall() ? m_top_h : kTopH;
     for (Zone k : zones()) {
         if (k == Buttons)
             continue;
         if (k == z)
             return y;
-        y += k == Seasons ? kSeasonsH : k == Episodes ? kEpisodesH : k == Extras ? kExtrasH : k == Cast ? kCastH : kSimilarH;
+        y += k == Seasons ? kSeasonsH : k == Episodes ? episodes_h() : k == Extras ? kExtrasH : k == Cast ? kCastH : kSimilarH;
     }
     return y;
 }
@@ -661,11 +671,13 @@ void Detail::draw_top(float y0, float dt)
     /* Logo (fades in; nothing until then) or the title: also when the logo
      * could not be had. */
     const std::string logo = m_client.image_url(it.logo_owner, "Logo", it.logo_tag, 900);
-    const float title_bottom = y0 + 380;
+    const bool tall = gfx::tall();
+    const float room = tall ? gfx::W - 2 * kPad : 1500.f;
+    const float title_bottom = y0 + (tall ? top_y() + 400 : 380);
     if (!logo.empty() && !art::failed(logo)) {
         if (const gfx::Texture *t = art::get(logo, 900, 900)) {
             const float iw = (float)gfx::texture_width(t), ih = (float)gfx::texture_height(t);
-            const float k = std::min(800.f / iw, 210.f / ih);
+            const float k = std::min((tall ? 560.f : 800.f) / iw, (tall ? 170.f : 210.f) / ih);
             const gfx::Rect lr{kPad, title_bottom - ih * k, iw * k, ih * k};
             if (gfx::vr_scene())
                 gfx::vr_depth(0.16f);   /* PS VR2: the logo floats out in front */
@@ -674,11 +686,11 @@ void Detail::draw_top(float y0, float dt)
                 gfx::vr_depth(0.04f);
         }
     } else {
-        gfx::text(kPad, title_bottom - 20, it.name, {gfx::Bold, 84, 1500}, kText);
+        gfx::text(kPad, title_bottom - 20, it.name, {gfx::Bold, tall ? 58.f : 84.f, room}, kText);
     }
 
     /* Meta: rating, year, runtime or seasons, genres, age rating, tech badges. */
-    const float my = y0 + 440;
+    float my = tall ? title_bottom + 52 : y0 + 440;
     float x = kPad;
     const gfx::TextStyle meta{gfx::Medium, 24};
     bool first = true;
@@ -712,7 +724,9 @@ void Detail::draw_top(float y0, float dt)
         std::string g = it.genres[0];
         for (size_t i = 1; i < it.genres.size() && i < 3; i++)
             g += " \xC2\xB7 " + it.genres[i];
-        x += gfx::text(x, my, g, meta, kText2);
+        gfx::TextStyle gs = meta;
+        gs.max_w = std::max(60.f, kPad + room - x);
+        x += gfx::text(x, my, g, gs, kText2);
     }
     std::vector<std::string> tags;
     if (!it.official_rating.empty())
@@ -720,6 +734,8 @@ void Detail::draw_top(float y0, float dt)
     for (const auto &b : badges(m_view.detail))
         tags.push_back(b);
     x += 16;
+    if (tall && !tags.empty())   /* the badges on a line of their own */
+        x = kPad, my += 46;
     for (const auto &tag : tags) {
         const gfx::TextStyle bs{gfx::Bold, 17};
         const float bw = gfx::text_width(tag, bs) + 18;
@@ -732,18 +748,35 @@ void Detail::draw_top(float y0, float dt)
     }
 
     float y = my + 52;
-    if (!m_view.detail.tagline.empty()) {
-        gfx::text(kPad, y, m_view.detail.tagline, {gfx::Medium, 26, 900}, 0xe6f5f5f7u);
+    if (!tall && !m_view.detail.tagline.empty()) {
+        gfx::text(kPad, y, m_view.detail.tagline, {gfx::Medium, 26, tall ? room : 900.f}, 0xe6f5f5f7u);
         y += 44;
     }
-    gfx::text(kPad, y, it.overview, {gfx::Regular, 26, 860, 3, 37.7f}, kText2);
+    const gfx::TextStyle words{gfx::Regular, tall ? 25.f : 26.f, tall ? room : 860.f, tall ? (m_more ? 20 : 4) : 3, 37.7f};
+    const auto buttons_at = [&] {   /* upright: the buttons first, then what it is about */
+        return tall ? my + 44 : y0 + 668;
+    };
+    float after = 0;   /* upright: where the page goes on */
+    const auto describe = [&](float from) {
+        float yy = from;
+        if (!m_view.detail.tagline.empty()) {
+            gfx::text(kPad, yy, m_view.detail.tagline, {gfx::Medium, 25, room}, 0xe6f5f5f7u);
+            yy += 42;
+        }
+        gfx::text(kPad, yy, it.overview, words, kText2);
+        const float lines = it.overview.empty() ? 0.f : (float)ui_text_draw_wrapped(nullptr, UI_REGULAR, words.size, 0, 0, words.max_w, 37.7f, words.max_lines, 0, it.overview.c_str());
+        touch::zone({kPad, yy - 30, room, lines * 37.7f}, [this] { m_more = !m_more; port_redraw(); }, 0, 0);
+        return yy + lines * 37.7f;
+    };
+    if (!tall)
+        gfx::text(kPad, y, it.overview, words, kText2);
 
     /* Buttons. */
-    const float by = y0 + 668;
+    const float by = buttons_at();
     sync_button();
     const std::vector<Button> bs = buttons();
     /* Glass buttons: the panes, then the focus drop over them, then their labels. */
-    if (m_zone != Buttons || m_sheet.active())
+    if (m_zone != Buttons || m_sheet.active() || touch::on())
         m_btn_drop.hide();
     /* Pass -1 only measures: a row wider than the screen (a long language) drops
      * the Play button's "12 min left" and keeps its progress bar. */
@@ -752,9 +785,9 @@ void Detail::draw_top(float y0, float dt)
     for (int pass = -1; pass < 2; pass++) {
     if (pass == 1)
         m_btn_drop.draw(dt, 1.f, &m_animating, 16);
-    float bx = kPad;
+    float bx = kPad, yy = by;
     for (size_t i = 0; i < bs.size(); i++) {
-        const bool focus = m_zone == Buttons && !m_sheet.active() && (int)i == std::min(m_button, (int)bs.size() - 1);
+        const bool focus = !touch::on() && m_zone == Buttons && !m_sheet.active() && (int)i == std::min(m_button, (int)bs.size() - 1);
         const gfx::TextStyle st{gfx::Bold, 26};
         std::string label, sub;
         float pct = -1;
@@ -784,18 +817,27 @@ void Detail::draw_top(float y0, float dt)
             w = 40 + 30 + 14 + gfx::text_width(label, st) +
                 (pct >= 0 ? 14 + 90 + (sub.empty() ? 0 : 14 + gfx::text_width(sub, {gfx::Medium, 24})) : 0) + 40;
         const float k = 1.f;
-        const gfx::Rect r{bx, by, w, 76};
+        if (tall) {   /* Play across the page, the others under it, on as many lines as they need */
+            if (bs[i] == PlayButton)
+                w = room;
+            if (bx > kPad && bx + w > kPad + room + 1)
+                bx = kPad, yy += 92;
+        }
+        const gfx::Rect r{bx, yy, w, 76};
+        after = yy + 76;
+        if (pass == 1)
+            touch::zone(r, [this, i, id = (int)bs[i]] { m_zone = Buttons, m_button = (int)i, m_button_id = id; });
         if (pass < 0) {
             bx += w + 20;
             row_end = bx - 20;
             if (i + 1 == bs.size())
-                short_play = bx - 20 > gfx::W - kPad;
+                short_play = !tall && bx - 20 > gfx::W - kPad;
             continue;
         }
         if (pass == 0) {
             glass_panel(r, 16, 1.f, false);
             if (focus)
-                m_btn_drop.to(r, (int)bs[i], 0, by);
+                m_btn_drop.to(r, (int)bs[i], 0, yy);
             bx += w + 20;
             continue;
         }
@@ -803,8 +845,11 @@ void Detail::draw_top(float y0, float dt)
         const float cy = r.y + r.h / 2;
         if (bs[i] == PlayButton) {
             for (int s = 0; s < 14; s++)   /* play glyph */
-                gfx::fill({r.x + 40 * k + s * 1.5f, cy - (14 - s), 1.5f, (14 - s) * 2.f}, fg);
+                gfx::fill({(tall && pct < 0 ? r.x + r.w / 2 - gfx::text_width(label, st) / 2 - 24 : r.x + 40 * k) + s * 1.5f, cy - (14 - s), 1.5f, (14 - s) * 2.f}, fg);
             float tx = r.x + (40 + 30 + 14) * k;
+            if (tall && pct < 0) {   /* (the words in the middle) */
+                tx = r.x + r.w / 2 - gfx::text_width(label, st) / 2 + 10;
+            }
             tx += gfx::text(tx, cy + 9, label, st, fg);
             if (pct >= 0) {
                 tx += 14;
@@ -843,7 +888,7 @@ void Detail::draw_top(float y0, float dt)
     }
     }
     /* A title with several versions: Options lists them (said, or no one finds it). */
-    if (m_zone == Buttons && !m_sheet.active() && !m_menu.active()) {
+    if (m_zone == Buttons && !m_sheet.active() && !m_menu.active() && !touch::on()) {
         const size_t nv = versions().size();
         const std::string what = TN((int)nv, "%d versjon", "%d versjoner");
         const float hw = pad_hint_width(PadButton::Options, what, 26);
@@ -861,7 +906,9 @@ void Detail::draw_top(float y0, float dt)
             dir += (dir.empty() ? "" : ", ") + p.name;
     }
     float cy = by + 76 + 46;
-    const gfx::TextStyle cs{gfx::Regular, 21, 1100};
+    if (tall)
+        cy = describe(after + 50) + 26;
+    const gfx::TextStyle cs{gfx::Regular, 21, tall ? room - 90 : 1100.f};
     auto credit = [&](const char *head, const std::string &v) {
         if (v.empty())
             return;
@@ -873,10 +920,30 @@ void Detail::draw_top(float y0, float dt)
     credit(T("Regi:"), dir);
     if (!m_view.detail.studios.empty())
         credit(series ? T("Kanal:") : "Studio:", m_view.detail.studios[0]);
+    m_top_h = cy - y0 + 14;
 }
+
+/* Where a row stands along its axis: the focused card's place, or where a finger left it. */
+float Detail::along(Zone z, float target, float y, float h, float length, float dt)
+{
+    if (touch::on()) {
+        if (m_along[z].step({-gfx::margin_x(), y, gfx::W + 2 * gfx::margin_x(), h}, touch::Axis::X, length + 2 * kPad - gfx::W, dt))
+            m_animating = true;
+        m_scroll[z].snap(m_along[z].pos);
+    } else {
+        m_scroll[z].to(target);
+        if (m_scroll[z].step(dt, 12.f))
+            m_animating = true;
+        m_along[z].snap(m_scroll[z].value);
+    }
+    return m_scroll[z].value;
+}
+
+float Detail::episodes_h() const { return gfx::tall() ? m_eps.size() * kEpRow + 24 : kEpisodesH; }
 
 void Detail::draw_sections(float dt)
 {
+    const bool fingers = touch::on();
     const float off = m_page.value;
     const auto vis = [](float y, float h) { return y < gfx::H + gfx::margin_y() + 20 && y + h > -40 - gfx::margin_y(); };
 
@@ -897,23 +964,25 @@ void Detail::draw_sections(float dt)
                 total += pw[i] + 6;
             }
             float hint_w = 0;
-            hint_w = pad_hint_width(PadButton::Options, T("Valg"), 26);   /* Options: the menu (as the PS5 calls it) */
+            hint_w = fingers ? -34 : pad_hint_width(PadButton::Options, T("Valg"), 26);   /* Options: the menu (as the PS5 calls it) */
             const float bar_w = std::min(total + 6, gfx::W - 2 * kPad - hint_w - 34);   /* 40 clear of the hint */
             const float inner = bar_w - 12;   /* where the pills show */
             const float pick = px[std::min((size_t)m_season, n - 1)] + pw[std::min((size_t)m_season, n - 1)] / 2;
-            m_scroll[Seasons].to(std::max(0.f, std::min(total - 6 - inner, pick - inner / 2)));
-            if (m_scroll[Seasons].step(dt, 12.f))
-                m_animating = true;
-            const float sx = m_scroll[Seasons].value;
+            const float sx = along(Seasons, std::max(0.f, std::min(total - 6 - inner, pick - inner / 2)), y - 6, 70,
+                                   total - 6 - inner + gfx::W - 2 * kPad, dt);
             glass_panel({kPad - 6, y - 6, bar_w, 66}, 33, 1.f, false);
             /* The drop is never cut (the picked season is always in view, and its bounce
              * may reach past the bar); only the labels of an overflowing bar are. */
             for (size_t i = 0; i < n; i++)
                 if ((int)i == m_season)
                     m_season_drop.to({kPad - 6 + px[i] - sx, y, pw[i], 54}, (int)i, -sx, y);
-            m_season_drop.draw(dt, m_zone == Seasons ? 1.f : 0.55f, &m_animating);
             const bool clip = total - 6 > inner;
             const gfx::Rect bar_view{kPad - 6, y - 6, bar_w, 66};
+            if (clip && fingers)
+                gfx::push_scissor(bar_view);
+            m_season_drop.draw(dt, m_zone == Seasons && !fingers ? 1.f : 0.55f, &m_animating);
+            if (clip && fingers)
+                gfx::pop_scissor();
             if (clip) {
                 gfx::push_scissor(bar_view);
                 gfx::push_fade_mask(bar_view, 0, 0, edge_fade(sx, 64), edge_fade(total - 6 - inner - sx, 64));   /* the labels fade out where more lie beyond */
@@ -923,6 +992,11 @@ void Detail::draw_sections(float dt)
                 if (x > kPad + inner + 6 || x + pw[i] < kPad - 6)
                     continue;
                 const bool on = (int)i == m_season;
+                touch::zone({x, y - 8, pw[i], 70}, [this, i] {
+                    m_season = (int)i, m_season_picked = true, m_zone = Seasons;
+                    season_moved();
+                    port_redraw();
+                }, 0);
                 gfx::text(x + pw[i] / 2, y + 27 + 8, m_view.seasons[i].name, on ? gfx::TextStyle{gfx::Bold, 23} : st,
                           on ? kText : kText2, 1);
             }
@@ -930,8 +1004,8 @@ void Detail::draw_sections(float dt)
                 gfx::pop_fade_mask();
                 gfx::pop_scissor();
             }
-            if ((m_zone == Episodes && m_episode < (int)m_eps.size()) ||
-                (m_zone == Seasons && m_season < (int)m_view.seasons.size())) {   /* Options opens the menu here */
+            if (!fingers && ((m_zone == Episodes && m_episode < (int)m_eps.size()) ||
+                (m_zone == Seasons && m_season < (int)m_view.seasons.size()))) {   /* Options opens the menu here */
                 const std::string what = T("Valg");
                 draw_pad_hint(gfx::W - kPad - pad_hint_width(PadButton::Options, what, 26), y + 27,
                               PadButton::Options, what, 26);
@@ -942,19 +1016,21 @@ void Detail::draw_sections(float dt)
     /* Episodes: stills with title, runtime and overview. */
     if (!m_eps.empty()) {
         const float y = zone_top(Episodes) - off;
-        m_scroll[Episodes].to(row_target(m_episode, (int)m_eps.size(), kEpW, kEpGap));
-        if (m_scroll[Episodes].step(dt, 12.f))
-            m_animating = true;
-        if (vis(y, kEpisodesH)) {
+        if (gfx::tall())
+            draw_episode_list(y);
+        else
+            along(Episodes, row_target(m_episode, (int)m_eps.size(), kEpW, kEpGap), y, kEpisodesH - 60, m_eps.size() * (kEpW + kEpGap) - kEpGap, dt);
+        if (!gfx::tall() && vis(y, kEpisodesH)) {
             for (int pass = 0; pass < 2; pass++)
                 for (size_t i = 0; i < m_eps.size(); i++) {
                     const jf::Item &e = m_eps[i];
-                    const bool focus = m_zone == Episodes && (int)i == m_episode;
+                    const bool focus = !fingers && m_zone == Episodes && (int)i == m_episode;
                     if ((pass == 0) == focus)
                         continue;
                     const float x = kPad + i * (kEpW + kEpGap) - m_scroll[Episodes].value;
                     if (x > gfx::W + gfx::margin_x() || x + kEpW < -40 - gfx::margin_x())
                         continue;
+                    touch::zone({x, y, kEpW, kEpH + 150}, [this, i] { m_zone = Episodes, m_episode = (int)i, m_season_picked = true; });
                     const float lift = m_lifts.step("ep" + e.id, focus, dt, &m_animating);
                     const float k = 1.f + 0.1f * lift;
                     const gfx::Rect r{x - kEpW * (k - 1) / 2, y - kEpH * (k - 1) / 2, kEpW * k, kEpH * k};
@@ -984,20 +1060,19 @@ void Detail::draw_sections(float dt)
     /* Extras: landscape cards, Cross plays. */
     if (!m_view.extras.empty()) {
         const float y = zone_top(Extras) - off;
-        m_scroll[Extras].to(row_target(m_extra, (int)m_view.extras.size(), kSimW, kSimGap));
-        if (m_scroll[Extras].step(dt, 12.f))
-            m_animating = true;
+        along(Extras, row_target(m_extra, (int)m_view.extras.size(), kSimW, kSimGap), y, kExtrasH, m_view.extras.size() * (kSimW + kSimGap) - kSimGap, dt);
         if (vis(y, kExtrasH)) {
             gfx::text(kPad, y + 30, T("Ekstramateriale"), {gfx::Bold, 30}, 0xebffffffu);
             for (int pass = 0; pass < 2; pass++)
                 for (size_t i = 0; i < m_view.extras.size(); i++) {
                     const jf::Item &e = m_view.extras[i];
-                    const bool focus = m_zone == Extras && (int)i == m_extra;
+                    const bool focus = !fingers && m_zone == Extras && (int)i == m_extra;
                     if ((pass == 0) == focus)
                         continue;
                     const float x = kPad + i * (kSimW + kSimGap) - m_scroll[Extras].value;
                     if (x > gfx::W + gfx::margin_x() || x + kSimW < -40 - gfx::margin_x())
                         continue;
+                    touch::zone({x, y + 56, kSimW, kSimH + 60}, [this, i] { m_zone = Extras, m_extra = (int)i; });
                     const float lift = m_lifts.step("x" + e.id, focus, dt, &m_animating);
                     const float k = 1.f + 0.1f * lift, cy = y + 60;
                     const gfx::Rect r{x - kSimW * (k - 1) / 2, cy - kSimH * (k - 1) / 2, kSimW * k, kSimH * k};
@@ -1020,9 +1095,7 @@ void Detail::draw_sections(float dt)
     const std::vector<jf::Person> cast = cast_of(m_view.detail);
     if (!cast.empty()) {
         const float y = zone_top(Cast) - off;
-        m_scroll[Cast].to(row_target(m_cast, (int)cast.size(), kCastD, kCastGap));
-        if (m_scroll[Cast].step(dt, 12.f))
-            m_animating = true;
+        along(Cast, row_target(m_cast, (int)cast.size(), kCastD, kCastGap), y, kCastH, cast.size() * (kCastD + kCastGap) - kCastGap, dt);
         if (vis(y, kCastH)) {
             gfx::text(kPad, y + 30, T("Skuespillere og crew"), {gfx::Bold, 30}, 0xebffffffu);
             for (size_t i = 0; i < cast.size(); i++) {
@@ -1030,7 +1103,8 @@ void Detail::draw_sections(float dt)
                 const float x = kPad + i * (kCastD + kCastGap) - m_scroll[Cast].value;
                 if (x > gfx::W + gfx::margin_x() || x + kCastD < -40 - gfx::margin_x())
                     continue;
-                const bool focus = m_zone == Cast && (int)i == m_cast;
+                const bool focus = !fingers && m_zone == Cast && (int)i == m_cast;
+                touch::zone({x, y + 56, kCastD, kCastD + 80}, [this, i] { m_zone = Cast, m_cast = (int)i; });
                 const float lift = m_lifts.step("cast" + p.id, focus, dt, &m_animating);
                 const float k = 1.f + 0.1f * lift;
                 const float d = kCastD * k;
@@ -1054,31 +1128,59 @@ void Detail::draw_sections(float dt)
     /* More like this: landscape cards that open their own page. */
     if (!m_view.similar.empty()) {
         const float y = zone_top(Similar) - off;
-        m_scroll[Similar].to(row_target(m_similar, (int)m_view.similar.size(), kSimW, kSimGap));
-        if (m_scroll[Similar].step(dt, 12.f))
-            m_animating = true;
+        along(Similar, row_target(m_similar, (int)m_view.similar.size(), kSimW, kSimGap), y, kSimilarH, m_view.similar.size() * (kSimW + kSimGap) - kSimGap, dt);
         if (vis(y, kSimilarH)) {
             gfx::text(kPad, y + 30, m_view.item.type == "BoxSet" ? T("I denne samlingen") : T("Mer som dette"),
                       {gfx::Bold, 30}, 0xebffffffu);
             for (int pass = 0; pass < 2; pass++)
                 for (size_t i = 0; i < m_view.similar.size(); i++) {
                     const jf::Item &s = m_view.similar[i];
-                    const bool focus = m_zone == Similar && (int)i == m_similar;
+                    const bool focus = !fingers && m_zone == Similar && (int)i == m_similar;
                     if ((pass == 0) == focus)
                         continue;
                     const float x = kPad + i * (kSimW + kSimGap) - m_scroll[Similar].value;
                     if (x > gfx::W + gfx::margin_x() || x + kSimW < -40 - gfx::margin_x())
                         continue;
+                    touch::zone({x, y + 56, kSimW, kSimH + 60}, [this, i] { m_zone = Similar, m_similar = (int)i; });
                     const float lift = m_lifts.step("sim" + s.id, focus, dt, &m_animating);
                     const float k = 1.f + 0.1f * lift;
                     const gfx::Rect r{x - kSimW * (k - 1) / 2, y + 56 - kSimH * (k - 1) / 2, kSimW * k, kSimH * k};
                     if (lift > 0.01f)
                         gfx::shadow(r, 14 * k, 26, 0.3f * lift, 10 * lift);
                     art::draw(r, landscape_url(m_client, s, 640), landscape_blurhash(s), 640, 360, 14 * k);
-                    if (lift > 0.01f)
-                        marquee_text(r.x, r.y + r.h + 36, s.name, {gfx::SemiBold, 22, r.w}, alpha(kText, lift), focus);
+                    if (lift > 0.01f || fingers)   /* fingers have no focus to show the name by */
+                        marquee_text(r.x, r.y + r.h + 36, s.name, {gfx::SemiBold, 22, r.w}, alpha(kText, fingers ? 1.f : lift), focus);
                 }
         }
+    }
+}
+
+/* The phone upright: a season's episodes under each other. */
+void Detail::draw_episode_list(float y)
+{
+    const float x = kPad, tx = x + kEpW + 22, tw = gfx::W - kPad - tx;
+    for (size_t i = 0; i < m_eps.size(); i++, y += kEpRow) {
+        if (y > gfx::H + 20)
+            break;
+        if (y + kEpRow < 0)
+            continue;
+        const jf::Item &e = m_eps[i];
+        const gfx::Rect r{x, y, kEpW, kEpH};
+        touch::zone({0, y, gfx::W, kEpRow - 8}, [this, i] { m_zone = Episodes, m_episode = (int)i, m_season_picked = true; });
+        art::draw(r, landscape_url(m_client, e, 640), e.primary_blurhash, 640, 360, 12);
+        if (e.played_percent > 0 && e.played_percent < 100) {
+            gfx::fill({r.x + 12, r.y + r.h - 16, r.w - 24, 5}, 0x47ffffffu, 2.5f);
+            gfx::fill({r.x + 12, r.y + r.h - 16, (r.w - 24) * (float)(e.played_percent / 100), 5}, 0xffffffffu, 2.5f);
+        }
+        if (e.played) {
+            gfx::fill({r.x + r.w - 42, r.y + 10, 32, 32}, 0xa6000000u, 16);
+            draw_check(r.x + r.w - 26, r.y + 26, 11, kText);
+        }
+        char title[300];
+        std::snprintf(title, sizeof title, "%d. %s", e.index, e.name.c_str());
+        gfx::text(tx, y + 28, title, {gfx::SemiBold, 23, tw}, kText);
+        gfx::text(tx, y + 56, runtime_label(e.runtime_ticks), {gfx::Medium, 19, tw}, kText3);
+        gfx::text(tx, y + 88, e.overview, {gfx::Regular, 19, tw, 3, 26}, kText2);
     }
 }
 
@@ -1142,9 +1244,17 @@ void Detail::draw(double now, float dt)
         m_zone = Buttons;
 
     /* Page scroll: a section rises to y=160 when focused; the backdrop dims. */
-    m_page.to(m_zone == Buttons ? 0.f : zone_top(m_zone) - 160);
-    if (m_page.step(dt, 10.f))
-        m_animating = true;
+    if (touch::on()) {
+        float end = zone_top(ZoneCount);
+        if (m_finger.step(gfx::canvas(), touch::Axis::Y, end + (gfx::tall() ? gfx::safe_bottom() + 30 : 60) - gfx::H, dt))
+            m_animating = true;
+        m_page.snap(m_finger.pos);
+    } else {
+        m_page.to(m_zone == Buttons ? 0.f : zone_top(m_zone) - 160);
+        if (m_page.step(dt, 10.f))
+            m_animating = true;
+        m_finger.snap(m_page.value);
+    }
 
     /* PS VR2: the page as a room of its own: the backdrop far behind and all
      * round, the page's text a little out, the logo further. */
@@ -1154,6 +1264,18 @@ void Detail::draw(double now, float dt)
     const gfx::Rect full = vr ? gfx::Rect{-480, -270, 2880, 1620} : gfx::canvas();   /* (PS VR2: the room's art) */
     vr_room_glow(it.backdrop_blurhash, 1.f);
     gfx::fill(full, kBg);
+    if (gfx::tall()) {   /* the picture over the title, leaving with it */
+        const float hp = top_y() + 520, pull = std::max(0.f, -m_page.value), py = -std::max(0.f, m_page.value) * 0.6f;
+        const gfx::Rect pic{-pull * 0.4f, py, gfx::W + pull * 0.8f, hp + pull};
+        if (pic.y + pic.h > 0) {
+            art::draw(pic, m_client.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 1920), it.backdrop_blurhash, 1920, 1080, 0, 1.f, kBg);
+            gfx::fill_vgradient({0, pic.y, gfx::W, 240}, 0x99000000u, 0x00000000u);
+            const float mid = pic.y + pic.h * 0.35f, end = pic.y + pic.h;
+            gfx::fill_vgradient({0, mid, gfx::W, (end - mid) * 0.6f}, alpha(kBg, 0.f), alpha(kBg, 0.8f));
+            gfx::fill_vgradient({0, mid + (end - mid) * 0.6f, gfx::W, (end - mid) * 0.4f + 1}, alpha(kBg, 0.8f), kBg);
+            gfx::fill({0, pic.y, gfx::W, pic.h + 1}, alpha(kBg, std::min(0.9f, std::max(0.f, m_page.value) / 500.f)));
+        }
+    } else
     art::draw(full, m_client.image_url(it.backdrop_owner, "Backdrop", it.backdrop_tag, 1920), it.backdrop_blurhash,
               1920, 1080, 0, 1.f, kBg);
     if (vr) {   /* dimmed (more as the page scrolls), darker low down */
@@ -1161,7 +1283,7 @@ void Detail::draw(double now, float dt)
             gfx::fill(full, alpha(kBg, std::min(0.3f, m_page.value / 1000.f)));
         gfx::vr_world();
         gfx::vr_depth(0.04f);
-    } else if (!gfx::vr_world()) {   /* PS VR2: the backdrop is the world behind; the page floats */
+    } else if (!gfx::tall() && !gfx::vr_world()) {   /* PS VR2: the backdrop is the world behind; the page floats */
         gfx::fill_hgradient({0, 0, 576, gfx::H}, alpha(kBg, 0.92f), alpha(kBg, 0.72f));
         gfx::fill_hgradient({576, 0, 538, gfx::H}, alpha(kBg, 0.72f), alpha(kBg, 0.2f));
         gfx::fill_hgradient({1114, 0, 326, gfx::H}, alpha(kBg, 0.2f), alpha(kBg, 0.f));
@@ -1184,6 +1306,8 @@ void Detail::draw(double now, float dt)
     gfx::pop_opacity();
     if (vr)
         gfx::vr_scene_end();   /* notes, the options and sheets on the canvas, in front */
+    if (touch::on() && (versions().size() > 1 || can_ask_seerr()) && !modal())   /* Options, for the title */
+        icon_button(Icon::More, gfx::W - kPad - 34, gfx::tall() ? top_y() + 34 : 66, 68, NUVIO_BTN_OPTIONS, 1.f, [this] { m_zone = Buttons; });
     m_note_a.to(now - m_note_at < 4.0 ? 1.f : 0.f);
     if (m_note_a.step(dt, 10.f) || m_note_a.target > 0)
         m_animating = true;

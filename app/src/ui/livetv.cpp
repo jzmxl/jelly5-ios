@@ -27,8 +27,8 @@ constexpr float kRulerY = 612;               /* the times' baseline */
 constexpr float kGridY = 640;                /* the first row */
 constexpr float kRowH = 84, kCellH = 72;     /* a row, and the cell in it */
 constexpr float kChanW = 232;                /* the channel column */
-constexpr float kGridX = kPad + kChanW + 12; /* where time starts */
-constexpr float kGridR = 1920.f - kPad;
+#define kGridX (120.f + kChanW + 12) /* where time starts */
+constexpr float kGridR = 1920.f - 120;
 constexpr float kPxPerMin = 10.f;            /* 2 h 24 min across */
 constexpr float kCellR = 12;
 constexpr uint32_t kLive = 0xffff453au;      /* the now line and "DIREKTE" */

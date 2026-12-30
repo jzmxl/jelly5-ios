@@ -1694,7 +1694,14 @@ void shell_input(uint32_t p, jf::Item *play, bool *chose, bool *from_start, bool
         return;
     }
     ui::Screen *in_screen = screen_for(s_tab);
-    const ui::Action a = in_screen->input(p);
+    ui::Action a;
+    if (touch::on() && (p & NUVIO_BTN_CIRCLE) && !in_screen->modal()) {
+        /* A finger's way back leaves the page; it has no focus to walk back first. */
+        if (!s_stack.empty())
+            a.kind = ui::Action::Back;
+    } else {
+        a = in_screen->input(p);
+    }
     if (in_screen->take_bump())
         nuvio_input_pulse(70, 45);   /* a soft bump at the edge */
     if (a.kind == ui::Action::Play || a.kind == ui::Action::PlayFromStart || a.kind == ui::Action::PlayShuffled) {
@@ -1910,10 +1917,10 @@ void draw_launch(double t, float a, const std::string &title, const std::string 
     else
         gfx::fill({0, 0, gfx::W, gfx::H}, 0xff07070cu);
     gfx::push_opacity(ui::smoothstep(std::min(1.f, (float)age / 0.6f)));   /* the mark fades in */
-    ui::draw_brand(gfx::W / 2 - ui::brand_width(110) / 2, 560, 110);
+    ui::draw_brand(gfx::W / 2 - ui::brand_width(gfx::tall() ? 90.f : 110.f) / 2, gfx::H / 2 + 20, gfx::tall() ? 90.f : 110.f);
     gfx::pop_opacity();
     gfx::push_opacity(ui::smoothstep(std::max(0.f, std::min(1.f, (float)(age - 1.0) / 0.5f))));
-    float y = 650;
+    float y = gfx::H / 2 + 110;
     if (busy) {   /* a short light sliding along a faint track, eased at both ends */
         const gfx::Rect track{gfx::W / 2 - 110, y, 220, 3};
         gfx::fill(track, 0x24ffffffu, 1.5f);
@@ -1926,12 +1933,12 @@ void draw_launch(double t, float a, const std::string &title, const std::string 
         y += 10;
     }
     if (!title.empty())
-        gfx::text(gfx::W / 2, y, title, {gfx::SemiBold, 30, 1400}, ui::kText, 1);
+        gfx::text(gfx::W / 2, y, title, {gfx::SemiBold, 30, gfx::W - 80}, ui::kText, 1);
     if (!line.empty())
-        gfx::text(gfx::W / 2, y + 46, line, {gfx::Medium, 24, 1400}, ui::kText2, 1);
+        gfx::text(gfx::W / 2, y + 46, line, {gfx::Medium, 24, gfx::W - 80}, ui::kText2, 1);
     gfx::pop_opacity();
     if (!hint.empty())
-        ui::draw_pad_hints(gfx::W / 2, 992, {{ui::PadButton::Circle, hint}}, 1);
+        ui::draw_pad_hints(gfx::W / 2, gfx::tall() ? gfx::H - 150 : 992, {{ui::PadButton::Circle, hint}}, 1);
     gfx::pop_opacity();
 }
 
@@ -2138,7 +2145,11 @@ bool draw_frame(double t, float dt)
                 }
                 gfx::push_opacity(enter);
             }
-            scr->set_focused(!s_nav_focus || !s_stack.empty());
+            if (touch::on())
+                s_nav_focus = false;   /* a finger needs no focus in the bar */
+            /* Home's focus on the TV layout is also what its backdrop shows: it stays. */
+            const bool keeps = !gfx::tall() && s_stack.empty() && (s_tab == ui::Nav::Home || s_tab == ui::Nav::Discover);
+            scr->set_focused((!s_nav_focus || !s_stack.empty()) && (!touch::on() || keeps));
             scr->draw(t, dt);
             bool discover_wait = false;
             if (s_tab == ui::Nav::Discover && s_stack.empty() && s_discover->empty()) {
@@ -2163,12 +2174,15 @@ bool draw_frame(double t, float dt)
             if (enter < 1.f)
                 gfx::pop_opacity();
             animating = scr->animating() || discover_wait;   /* "Henter …" until the rows come */
-            const float nav = !s_stack.empty() ? 0.f : s_nav_focus ? 1.f : scr->nav_alpha();
+            if (!s_stack.empty() && !scr->modal())
+                ui::back_button(enter);
+            const float nav = !s_stack.empty() ? 0.f : s_nav_focus ? 1.f : gfx::tall() ? (scr->modal() ? 0.f : 1.f) : scr->nav_alpha();
             s_nav.draw(nav, s_tab, s_nav_focus ? s_nav_tab : -1, dt, &animating);
             /* The music page closes when the music ends; elsewhere the mini player shows it. */
             if (s_now_page && !s_music_on && !s_stack.empty() && s_stack.back().get() == s_now_page) {
                 s_stack.pop_back();
                 s_now_page = nullptr;
+                touch::clear();   /* (what it registered points into it) */
             }
             if (s_music_on && (s_stack.empty() || s_stack.back().get() != s_now_page)) {
                 ui::draw_mini_player(t, 1.f);
@@ -2235,7 +2249,7 @@ bool draw_connection(double now)
                                          : T("Tilkoblet igjen");
     const gfx::TextStyle ts{gfx::SemiBold, 24};
     const float w = gfx::text_width(text, ts) + 72;
-    const gfx::Rect r{gfx::W / 2 - w / 2, 136, w, 60};
+    const gfx::Rect r{gfx::W / 2 - w / 2, gfx::tall() ? ui::top_y() + 80 : 136, w, 60};
     ui::glass_panel(r, 30, 1.f, true);
     gfx::fill({r.x + 26, r.y + 25, 10, 10}, s_conn_down ? 0xffff9f0au : 0xff30d158u, 5);   /* amber: away, green: back */
     gfx::text(r.x + 48, r.y + 39, text, ts, ui::kText);
@@ -2590,6 +2604,13 @@ extern "C" void jelly5_app_main(void)
             animating = true;
         }
 
+        if (const int tab = s_nav.take_tap(); tab >= 0 && phase == Phase::Home && s_stack.empty()) {
+            if (tab != s_tab || tab == ui::Nav::Home)
+                open_tab(tab);
+            s_nav_tab = tab;
+            s_nav_focus = false;
+            animating = true;
+        }
         jf::Item chosen;
         bool chose = false, from_start = false, shuffle = false;
         if (in.pressed) {
@@ -2599,8 +2620,10 @@ extern "C" void jelly5_app_main(void)
                 s_session++;
                 open_gate({accounts::load().empty() ? Gate::Login : Gate::Profiles, s_client->server(), "", false});
                 set_phase(Phase::Gate);
-            } else if (phase == Phase::Home && s_home_version == s_model_version)
+            } else if (phase == Phase::Home && s_home_version == s_model_version) {
                 shell_input(in.pressed, &chosen, &chose, &from_start, &shuffle);
+            }
+            touch::clear();   /* a press may have closed what was drawn */
         }
         if (phase == Phase::Gate)
             gate_poll();

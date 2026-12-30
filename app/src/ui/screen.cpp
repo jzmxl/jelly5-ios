@@ -261,6 +261,27 @@ float pad_hint_width(PadButton b, const std::string &label, float size)
 
 float draw_pad_hints(float x, float cy, const std::vector<PadHint> &hints, int align, float size, float a)
 {
+    if (touch::on()) {   /* fingers: what the button does, to be tapped (Cross is the tap itself) */
+        const gfx::TextStyle ts{gfx::SemiBold, 23};
+        float all = 0;
+        std::vector<const PadHint *> v;
+        for (const PadHint &h : hints)
+            if (h.button != PadButton::Cross && !h.label.empty())
+                v.push_back(&h), all += gfx::text_width(h.label, ts) + 48 + (v.size() > 1 ? 14 : 0);
+        float tx = align == 1 ? x - all / 2 : align == 2 ? x - all : x;
+        for (const PadHint *h : v) {
+            static const uint32_t kBtn[] = {NUVIO_BTN_CROSS, NUVIO_BTN_CIRCLE, NUVIO_BTN_TRIANGLE, NUVIO_BTN_SQUARE, NUVIO_BTN_OPTIONS,
+                                            NUVIO_BTN_TOUCHPAD, NUVIO_BTN_L1, NUVIO_BTN_R1, NUVIO_BTN_L2, NUVIO_BTN_R2};
+            const float w = gfx::text_width(h->label, ts) + 48;
+            const gfx::Rect r{tx, cy - 28, w, 56};
+            draw_glass_placeholder(r, 28, a);
+            gfx::text(r.x + w / 2, cy + 8, h->label, ts, alpha(kText, a), 1);
+            if (a > 0.5f)
+                touch::zone(r, nullptr, kBtn[(int)h->button], 0);
+            tx += w + 14;
+        }
+        return all;
+    }
     const float gap = size * 0.9f;
     float total = 0;
     for (size_t i = 0; i < hints.size(); i++)
@@ -660,7 +681,7 @@ float pill_bar_width(const std::vector<std::string> &labels, float max_w)
 }
 
 float pill_bar(float x, float y, const std::vector<std::string> &labels, int on, bool focused, Drop &drop, float dt,
-               float opacity, bool *animating, float ox, float oy, float max_w)
+               float opacity, bool *animating, float ox, float oy, float max_w, const std::function<void(int)> &tap)
 {
     const float bw = pill_bar_width(labels, max_w);
     glass_panel({x, y, bw, 76}, 38, opacity, false);   /* the pane, then the drop, then the labels */
@@ -677,6 +698,8 @@ float pill_bar(float x, float y, const std::vector<std::string> &labels, int on,
         ts.max_w = w - 40;
         marquee_text(px + w / 2, y + kPillPad + 42, labels[i], ts, alpha(i == on ? kText : kText2, opacity),
                      focused && i == on, 1);
+        if (tap)
+            touch::zone({px, y, w, 76}, [tap, i] { tap(i); }, 0, 0);
         px += w + kPillGap;
     }
     return bw;

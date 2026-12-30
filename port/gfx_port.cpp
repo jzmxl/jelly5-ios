@@ -418,6 +418,13 @@ void fill_hgradient(const Rect &r_in, uint32_t left, uint32_t right, float radiu
 {
     const Rect r = full_bleed(r_in);
     const uint32_t l = premul(left), rr = premul(right);
+    if (s_ox > 0 && r_in.w < W - 1) {   /* a scrim from the canvas's edge: on to the phone's */
+        const float mx = s_ox / s_scale;
+        if (std::fabs(r_in.x) < 0.5f)
+            quad({-mx, r_in.y, mx, r_in.h}, s_white, 0, 0, 1, 1, l, l, l, l, 0);
+        if (std::fabs(r_in.x + r_in.w - W) < 0.5f)
+            quad({W, r_in.y, mx, r_in.h}, s_white, 0, 0, 1, 1, rr, rr, rr, rr, 0);
+    }
     quad(r, s_white, 0, 0, 1, 1, l, rr, l, rr, radius);
 }
 

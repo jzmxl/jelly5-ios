@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "ui/search.h"
+#include "platform.h"
+#include "platform/ime.h"
 #include "app/spawn.h"
 #include "app/i18n.h"
 #include "app/seerr_service.h"
@@ -28,8 +30,13 @@ constexpr int kLetters = 39;
 constexpr int kSpace = 39, kDelete = 40, kNumKeys = 41;
 constexpr int kKbCols = 7;
 constexpr float kKbX = 120, kKbY = 300, kKeyW = 72, kKeyH = 66, kKeyGap = 10;
-constexpr int kResCols = 4;
-constexpr float kResX = 790, kResY = 260, kPosterW = 240, kPosterH = 360, kResGap = 40, kResPitch = 440;
+#define kResCols (gfx::tall() ? 3 : 4)
+#define kResX (gfx::tall() ? 36.f : 790.f)
+#define kResY (gfx::tall() ? top_y() + 160 : 260.f)
+#define kPosterW (gfx::tall() ? 222.f : 240.f)
+#define kPosterH (gfx::tall() ? 333.f : 360.f)
+#define kResGap (gfx::tall() ? 21.f : 40.f)
+#define kResPitch (gfx::tall() ? 412.f : 440.f)
 constexpr float kSeerrHead = 70;      /* Seerr's heading, between the library's rows and its own */
 constexpr float kNoneH = 80;          /* "no results" in the library, above Seerr's */
 
@@ -120,6 +127,18 @@ void Search::activate()
         m_suggested = true;
         start_search();
     }
+}
+
+void Search::ask_keyboard()
+{
+    ime::request(ime::Kind::Search, T("S\xC3\xB8k"), m_query, [this](const std::string &t) {
+        if (t == m_query)
+            return;
+        m_query = t.substr(0, 60);
+        m_changed = m_now;
+        m_pending = true;
+        m_finger.snap(0);
+    });
 }
 
 void Search::type(const std::string &key)
@@ -435,6 +454,27 @@ void Search::draw(double now, float dt)
     bool anim = false;
     m_ambient.draw(dt, 0.7f, &anim);
 
+    const bool tall = gfx::tall();
+    if (tall) {   /* upright: a field for the phone's own keyboard */
+        const gfx::Rect box{kPad, top_y() + 14, gfx::W - 2 * kPad, 78};
+        glass_panel(box, 39, 1.f, false);
+        draw_icon(Icon::Search, box.x + 42, box.y + 39, 34, 0.7f);
+        const float tx = box.x + 76, tw = box.w - 76 - 70;
+        float w = 0;
+        if (m_query.empty())
+            gfx::text(tx, box.y + 49, T("Filmer, serier, personer, musikk"), {gfx::Medium, 27, tw}, kText3);
+        else
+            w = gfx::text(tx, box.y + 49, query_tail(m_query, {gfx::SemiBold, 28}, tw), {gfx::SemiBold, 28}, kText);
+        if (ime::showing() && std::fmod(now, 1.0) < 0.55)
+            gfx::fill({tx + w + 3, box.y + 22, 3, 34}, 0xff00a4dcu);
+        if (ime::showing())
+            anim = true;
+        touch::zone(box, [this] { ask_keyboard(); }, 0, 0);
+        if (!m_query.empty()) {
+            draw_icon(Icon::Close, box.x + box.w - 40, box.y + 39, 30, 0.7f);
+            touch::zone({box.x + box.w - 80, box.y, 80, 78}, [this] { m_query.clear(), m_changed = m_now, m_pending = true, m_finger.snap(0); ime::cancel(); port_redraw(); }, 0, 0);
+        }
+    } else {
     /* The query line with a blinking caret; a long query shows its end. */
     const float qy = 236;
     float qx = kKbX;
@@ -459,6 +499,8 @@ void Search::draw(double now, float dt)
             int r, c, s;
             key_cell(k, &r, &c, &s);
             const bool focus = m_focused && !m_in_results && k == m_key;
+            if (pass == 1)
+                touch::zone({kKbX + c * (kKeyW + kKeyGap) - 5, kKbY + r * (kKeyH + kKeyGap) - 5, s * (kKeyW + kKeyGap), kKeyH + kKeyGap}, [this, k] { m_in_results = false, m_key = k; }, NUVIO_BTN_CROSS, 0);
             const float w = s * kKeyW + (s - 1) * kKeyGap;
             const gfx::Rect rr{kKbX + c * (kKeyW + kKeyGap), kKbY + r * (kKeyH + kKeyGap), w, kKeyH};
             if (pass == 0) {
@@ -478,6 +520,9 @@ void Search::draw(double now, float dt)
     draw_pad_hints(kKbX, kKbY + 7 * (kKeyH + kKeyGap) + 22,
                    {{PadButton::Square, T("Slett")}, {PadButton::Triangle, T("Mellomrom")}}, 0, 26);
 
+        touch::zone({kKbX, qy - 70, 7 * (kKeyW + kKeyGap), 96}, [this] { ask_keyboard(); }, 0, 0);
+    }
+
     /* Results: the library's, then Seerr's under its own heading (when it is on). */
     std::string heading = T("Forslag");
     if (!for_query.empty()) {   /* each language its own quotation marks */
@@ -485,7 +530,7 @@ void Search::draw(double now, float dt)
         std::snprintf(b, sizeof b, T("Treff for \xC2\xAB%s\xC2\xBB"), for_query.c_str());
         heading = b;
     }
-    gfx::text(kResX, 236, heading, {gfx::Bold, 26, 1000}, kText2);
+    gfx::text(kResX, tall ? top_y() + 140 : 236, heading, {gfx::Bold, 26, tall ? gfx::W - 72 : 1000.f}, kText2);
     const seerr_service::State seerr_state = seerr_service::snapshot().state;
     /* Seerr's block only where Seerr is on for this server (its state may lag a switch-off). */
     const bool seerr_on = !for_query.empty() && seerr_service::config().enabled && seerr_state != seerr_service::State::Off;
@@ -496,18 +541,31 @@ void Search::draw(double now, float dt)
     const int row = m_in_results ? gr.row_of(m_result) : 0;
     /* The focused row up at the top of the results, whole (Seerr's first with its heading). */
     m_scroll.to(row > 0 ? row_top(row) - (row == gr.library_rows() ? kSeerrHead : 0.f) - 14.f : 0.f);
-    if (m_scroll.step(dt, 11.f))
-        anim = true;
-    gfx::push_scissor({kResX - 40, 256, gfx::W - kResX + 40, gfx::H - 256});
+    if (touch::on()) {
+        const float h = row_top(gr.rows()) + (seerr_on && seerr.empty() ? kSeerrHead + 80 : 0);
+        if (m_finger.step({kResX - 40, kResY, gfx::W - kResX + 40 + gfx::margin_x(), gfx::H}, touch::Axis::Y,
+                          kResY + 26 + h - (tall ? bar_top() - 20 : gfx::H - 30), dt))
+            anim = true;
+        m_scroll.snap(m_finger.pos);
+        if (gr.count() && m_finger.pos > 0)   /* (Seerr's next page is asked for near its end) */
+            m_result = std::min(gr.count() - 1, (int)((m_finger.pos + gfx::H) / kResPitch) * kResCols);
+    } else {
+        if (m_scroll.step(dt, 11.f))
+            anim = true;
+        m_finger.snap(m_scroll.value);
+    }
+    const float clip = tall ? top_y() + 152 : 256;
+    gfx::push_scissor({kResX - 40, clip, gfx::W - kResX + 40, gfx::H - clip});
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < gr.count(); i++) {
-            const bool focus = m_in_results && i == m_result;
+            const bool focus = m_in_results && i == m_result && !touch::on();
             if ((pass == 0) == focus)
                 continue;
             const float y = kResY + 26 + row_top(gr.row_of(i)) - m_scroll.value;
             if (y > gfx::H || y + kPosterH + 60 < 200)
                 continue;
             const jf::Item &it = item_at(i);
+            touch::zone({kResX + gr.col_of(i) * (kPosterW + kResGap), y, kPosterW, kPosterH + 50}, [this, i] { m_in_results = true, m_result = i; }, NUVIO_BTN_CROSS, 0);
             const float lift = m_lifts.step(it.id, focus, dt, &anim);
             draw_poster(m_client, it, {kResX + gr.col_of(i) * (kPosterW + kResGap), y, kPosterW, kPosterH}, lift, 1.f);
         }
@@ -530,7 +588,7 @@ void Search::draw(double now, float dt)
         gfx::text(kResX, kResY + 60 - m_scroll.value, T("Ingen treff"), {gfx::Medium, 26}, kText3);
     gfx::pop_scissor();
     /* Frames only while something moves: the caret blinks while the keyboard has the focus. */
-    if (m_pending || waiting || seerr_pending || art::animating() || (m_focused && !m_in_results))
+    if (m_pending || waiting || seerr_pending || art::animating() || (m_focused && !m_in_results && !tall))
         anim = true;
     m_animating = anim;
 }

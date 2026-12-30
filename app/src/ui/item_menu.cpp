@@ -221,11 +221,14 @@ void ItemMenu::draw(float dt, bool *animating)
     for (size_t i = 0; i < labels.size(); i++)
         w = std::max(w, gfx::text_width(labels[i], {gfx::Bold, 26}) + 112 +
                             (tags[i].empty() ? 0 : gfx::text_width(tags[i], {gfx::Medium, 22}) + 32));
-    w = std::min(w, 1200.f);
+    w = std::min(w, gfx::tall() ? gfx::W - 48 : 1200.f);
     const float row_h = 68;
     const float h = 60 + 52 + (sub.empty() ? 0 : 34) + 24 + labels.size() * (row_h + 6) + 40 + 52;
     const float rise = 24 * (1.f - a);
-    const gfx::Rect r{(gfx::W - w) / 2, (gfx::H - h) / 2 + rise, w, h};
+    const gfx::Rect r{(gfx::W - w) / 2, (gfx::tall() ? gfx::H - gfx::safe_bottom() - 24 - h : (gfx::H - h) / 2) + rise, w, h};
+    touch::cover_all();
+    touch::zone(gfx::canvas(), nullptr, NUVIO_BTN_CIRCLE, 0);   /* beside it: closes */
+    touch::zone(r, nullptr, 0, 0);
     glass_panel(r, 28, a);
 
     float y = r.y + 60 + 30;
@@ -235,10 +238,13 @@ void ItemMenu::draw(float dt, bool *animating)
         gfx::text(r.x + 48, y, sub, {gfx::Medium, 22, w - 96}, alpha(kText3, a));
     }
     y += 40;
-    m_drop.to({r.x + 30, y + m_focus * (row_h + 6), w - 60, row_h}, m_focus, r.x, r.y);
+    if (touch::on())
+        m_drop.hide();
+    else
+        m_drop.to({r.x + 30, y + m_focus * (row_h + 6), w - 60, row_h}, m_focus, r.x, r.y);
     m_drop.draw(dt, a, animating, 14);
     for (size_t i = 0; i < labels.size(); i++) {
-        const bool focus = (int)i == m_focus;
+        const bool focus = (int)i == m_focus && !touch::on();
         const gfx::Rect row{r.x + 30, y, w - 60, row_h};
         const float tw = tags[i].empty() ? 0 : std::min(gfx::text_width(tags[i], {gfx::Medium, 22}) + 32, w / 2);
         if (tw > 0)
@@ -246,6 +252,8 @@ void ItemMenu::draw(float dt, bool *animating)
                       alpha(focus ? kText2 : kText3, a), 2);
         marquee_text(row.x + 26, row.y + 44, labels[i], {focus ? gfx::Bold : gfx::SemiBold, 26, w - 112 - tw},
                      alpha(focus ? kText : kText2, a), focus);
+        if (m_open)
+            touch::zone(row, [this, i] { m_focus = (int)i; }, NUVIO_BTN_CROSS, 0);
         y += row_h + 6;
     }
     draw_pad_hints(r.x + 56, r.y + r.h - 52, {{PadButton::Cross, T("Velg")}, {PadButton::Circle, T("Lukk")}}, 0, 26,

@@ -49,9 +49,10 @@ private:
     };
     /* The results as laid out: the library's rows, then Seerr's after its heading. */
     struct Grid {
+        static int cols() { return gfx::tall() ? 3 : 4; }
         int library = 0, seerr = 0;  /* how many of each */
-        int library_rows() const { return (library + 3) / 4; }
-        int rows() const { return library_rows() + (seerr + 3) / 4; }
+        int library_rows() const { return (library + cols() - 1) / cols(); }
+        int rows() const { return library_rows() + (seerr + cols() - 1) / cols(); }
         int count() const { return library + seerr; }
         int row_of(int i) const;
         int col_of(int i) const;
@@ -61,6 +62,8 @@ private:
     static void merge(Data &d);      /* Seerr's shown results (with the lock held) */
     Grid grid();
     void type(const std::string &key);
+    void ask_keyboard();             /* the phone's own keyboard, searching as it is typed */
+    touch::Scroller m_finger;
     void start_search();
     void more_seerr();               /* Seerr's next page, when the focus nears the end of its results */
 

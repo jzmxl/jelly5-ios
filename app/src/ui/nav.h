@@ -10,6 +10,7 @@
 #include "ui/anim.h"
 #include "ui/screen.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -34,8 +35,13 @@ public:
     }
     /* opacity: how visible (the screen decides); focus: which tab is focused, -1 none. */
     void draw(float opacity, int active, int focus, float dt, bool *animating);
+    /* The tab a finger chose since last asked, or -1. */
+    int take_tap() { const int t = m_tap; m_tap = -1; return t; }
 
 private:
+    void draw_tall(float opacity, int active, float dt, bool *animating);
+    std::function<void()> tap(int tab);
+    int m_tap = -1;
     std::string m_user, m_avatar;
     std::vector<int> m_tabs{Home, Movies, Shows, Search};
     Anim m_focus_x, m_focus_w;          /* the drop's target tab (only .target is used) */

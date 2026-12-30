@@ -568,9 +568,10 @@ static void run_script(NSString *path)
         dispatch_sync(dispatch_get_main_queue(), ^{
           px = CGSizeMake(s_screen.view.bounds.size.width * s_screen.app.contentScaleFactor, s_screen.view.bounds.size.height * s_screen.app.contentScaleFactor);
         });
+        const CGSize all_px = px;
         const auto n = [&](NSUInteger i) { return i < w.count ? w[i].doubleValue : 0.0; };
-        const auto X = [&](NSUInteger i) { return (float)(n(i) * px.width); };
-        const auto Y = [&](NSUInteger i) { return (float)(n(i) * px.height); };
+        const auto X = [&](NSUInteger i) { return (float)(n(i) * all_px.width); };
+        const auto Y = [&](NSUInteger i) { return (float)(n(i) * all_px.height); };
         if ([c isEqualToString:@"wait"]) nap(n(1));
         else if ([c isEqualToString:@"tap"]) port_touch(0, X(1), Y(2)), nap(0.06), port_touch(2, X(1), Y(2)), nap(0.1);
         else if ([c isEqualToString:@"drag"]) {
